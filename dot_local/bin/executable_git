@@ -13,6 +13,25 @@
 # selecting the operator's key in the forwarded ssh-agent. See `git operator --help` for the
 # thread registry.
 
+readonly recursive_query_status=125
+reject_recursive_query() {
+  printf 'git shim: recursive lookup through %s. Check PATH and WYRD_REAL_GIT.\n' "$1" >&2
+  exit "$recursive_query_status"
+}
+
+# Internal queries should never re-enter the shim. Reject a wrapper that forwards one back
+# before looking up Git again. Hooks and shell aliases can legitimately re-enter after dispatch,
+# so give those calls a depth limit and run the usual operator checks on each invocation.
+if [ -n "${WYRD_GIT_SHIM_QUERY:-}" ]; then
+  reject_recursive_query "$WYRD_GIT_SHIM_QUERY"
+fi
+depth=${WYRD_GIT_SHIM_DEPTH:-0}
+if [[ ! "$depth" =~ ^([0-9]|1[0-9])$ ]]; then
+  echo 'git shim: nesting limit reached (20). Check Git wrappers, hooks and aliases.' >&2
+  exit 1
+fi
+export WYRD_GIT_SHIM_DEPTH=$((depth + 1))
+
 # The real git: the first `git` on PATH that is not this file.
 self_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 real_git=${WYRD_REAL_GIT:-}
@@ -24,6 +43,8 @@ if [ -z "$real_git" ]; then
   done
 fi
 [ -n "$real_git" ] || { echo "git shim: no real git found on PATH" >&2; exit 127; }
+
+query_git() { WYRD_GIT_SHIM_QUERY="$real_git" "$real_git" "$@"; }
 
 operators_dir="$HOME/.config/git/operators"
 registry_dir="${XDG_STATE_HOME:-$HOME/.local/state}/git-operators/threads"
@@ -75,7 +96,7 @@ split_alias() {
 
 # Builtins take precedence over aliases. Leave shell aliases to Git, but restore the shim at
 # the front of PATH inside the shell: Git otherwise prepends its own real git binary.
-builtins=$("$real_git" --list-cmds=builtins)
+builtins=$(query_git --list-cmds=builtins) || exit $?
 seen_aliases=" "
 while [ ${#command_args[@]} -gt 0 ]; do
   sub=${command_args[0]}
@@ -88,7 +109,12 @@ while [ ${#command_args[@]} -gt 0 ]; do
     if [ "$key" = "alias.$sub" ] || [ "$key" = "alias.$sub.command" ]; then
       alias_value=${record#*$'\n'}; alias_found=true
     fi
-  done < <("$real_git" "${lookup_prefix[@]}" config -z --get-regexp '^alias\.' 2>/dev/null)
+  done < <(query_git "${lookup_prefix[@]}" config -z --get-regexp '^alias\.')
+  # Git returns 1 when no aliases match. Wait for the NUL-delimited lookup to distinguish errors.
+  wait "$!" || {
+    status=$?
+    [ "$status" -eq 1 ] || exit "$status"
+  }
   $alias_found || break
   case "$seen_aliases" in *" $sub "*) echo "git: recursive alias '$sub'" >&2; exit 1 ;; esac
   seen_aliases+="$sub "
@@ -350,7 +376,10 @@ conf="$operators_dir/$operator"
 # shellcheck disable=SC1090
 . "$conf"   # OP_NAME, OP_PUBKEY, OP_EMAIL_DEFAULT, OP_EMAIL_<OWNER>
 
-remote=$("$real_git" "${prefix[@]}" remote get-url origin 2>/dev/null || true)
+remote=$(query_git "${prefix[@]}" remote get-url origin 2>/dev/null) || {
+  # Origin is optional. Report shim re-entry even though ordinary lookup errors are quiet.
+  if [ "$?" -eq "$recursive_query_status" ]; then reject_recursive_query "$real_git"; fi
+}
 owner=$(printf '%s' "$remote" | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+)/.*$#\2#p')
 owner_var=OP_EMAIL_$(printf '%s' "$owner" | tr 'a-z-' 'A-Z_')
 email=${!owner_var:-$OP_EMAIL_DEFAULT}
