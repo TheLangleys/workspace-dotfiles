@@ -14,7 +14,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 TEMPLATE = REPO / "dot_config/seek/client.yml.tmpl"
-UPGRADE = REPO / "run_onchange_after_seek-cli.sh"
+UPGRADE = REPO / "run_onchange_after_brew-minimum-versions.sh.tmpl"
 IGNORE = REPO / ".chezmoiignore"
 SOCKET = "unix:///run/wyrwood/vault.sock"
 SYNTHETIC_TOKEN = "synthetic-workspace-token"
@@ -149,6 +149,7 @@ class SeekConfigTests(unittest.TestCase):
         self.assertEqual([r["headers"].get("authorization") for r in seek.requests], [f"Bearer {SYNTHETIC_TOKEN}"])
 
 
+@unittest.skipUnless(shutil.which("chezmoi"), "chezmoi is not installed")
 class SeekUpgradeTests(unittest.TestCase):
     """The run script upgrades a seek older than 0.4.0, with fake seek and brew commands.
 
@@ -176,7 +177,13 @@ class SeekUpgradeTests(unittest.TestCase):
             if tool.exists():
                 tool.chmod(0o755)
         path = f"{bin_dir}:/usr/bin:/bin"
-        result = subprocess.run(["bash", str(UPGRADE)], text=True, capture_output=True, timeout=30, env={"PATH": path})
+        render = subprocess.run(
+            ["chezmoi", "--source", str(REPO), "execute-template", "--file", str(UPGRADE)],
+            text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(render.returncode, 0, render.stderr)
+        result = subprocess.run(["bash"], input=render.stdout, text=True, capture_output=True, timeout=30,
+                                env={"PATH": path})
         return result, calls.read_text() if calls.exists() else ""
 
     def test_upgrades_a_seek_older_than_0_4(self):

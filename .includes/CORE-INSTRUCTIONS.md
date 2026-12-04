@@ -78,7 +78,9 @@ Important skills:
 - `standards`: These are our standards - always consult these when executing or reviewing
 - `review`: This is how you review work another agent has done.
 
-## Installed Tools:
+## Workspace tools
+
+- Run `workspace-tools` for the workspace's tool list and descriptions.
 
 - Git: commits and pushes belong to the human operator you are working for, made with their key from the forwarded ssh-agent; `gh` actions (PRs, issues, comments) are your GitHub App's.
     - Commit creation (including merge, rebase, cherry-pick, revert, stash and notes) and pushes require an operator. Other operations, including fetch, clone, tags and branch management, do not.
@@ -92,11 +94,9 @@ Important skills:
   - See the [GitHub CLI guide](https://github.com/wyrd-company/workspace-dotfiles/blob/main/docs/github-cli.md) for installation selection and errors.
 - `bao`: secrets come through the Wyrwood socket, and the container holds no token, so never look for one or ask for one. A 403 means the bound Wyrwood policy doesn't grant that path: report it and don't look for another way in. Use `envconsul` when you need to organize several into env vars.
 - `deck`: A discord client for agents. See the `contacting` skill or `deck skill`.
-- `rg`: A grep replacement.
 - `intentional`: a change/version management tool. A polyglot tool similar to changesets. See `intentional skill`.
 - `toha`: a project scaffolding and generation tool. See `toha skills`
 - `agent-browser`: a native Rust CLI that gives an AI agent a browser it can drive one command at a time. See `agent-browser skills`
-- `boat`: cloud VPS sandboxes from the CLI.
 - `docker`: Some workspaces have docker installed. If `docker` is available, but the engine isn't running, start the S6-overlay service.
 - `pnpm`: The preferred package manager for node.
 - `kanban-md`: A KANBAN system in an agent-friendly CLI. See `task-planning` skill.

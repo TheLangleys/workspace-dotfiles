@@ -1,0 +1,6 @@
+# Global Python CLI tools installed with uv.
+{{ range .tools -}}
+{{- with get (get . "install" | default dict) "pip" -}}
+{{ printf "%s\n" .requirement }}
+{{- end -}}
+{{- end -}}

@@ -1,8 +1,6 @@
 # Seek
 
-[Seek](https://wyrd.foo/docs/seek/) is the web search, research and scrape CLI, installed from `dot_Brewfile`. A
-workspace holds no provider keys. It sends every call to a Seek server, which holds them, and proves itself with a
-client token that it reads from OpenBao through the Wyrwood socket.
+[Seek](https://wyrd.foo/docs/seek/) is the web search, research and scrape CLI. Homebrew installs it from the [tool manifest](tools.md). The workspace sends requests to the Seek server, which holds the provider keys, and authenticates with a client token read from OpenBao through the Wyrwood socket.
 
 chezmoi writes `~/.config/seek/client.yml` from `dot_config/seek/client.yml.tmpl` and `.chezmoidata/seek.yml`:
 
@@ -16,9 +14,7 @@ and namespace, so seek sends neither. No exported variable overrides a source's 
 `BAO_TOKEN` or `BAO_NAMESPACE` changes neither where the token is read nor what seek sends. seek reads the token only
 when a command calls the server.
 
-This needs seek 0.4.0 or later: older clients ignore `client.yml`. `brew bundle` leaves an installed seek alone, so
-`run_onchange_after_seek-cli.sh` runs `brew upgrade wyrd-company/tools/seek-cli` once when the installed seek is older.
-Check with `seek --version`.
+The client config needs Seek 0.4.0 or later. When `brew bundle` leaves an older version installed, `run_onchange_after_brew-minimum-versions.sh.tmpl` uses the formula and minimum version in the tool manifest to upgrade it. Check with `seek --version`.
 
 ## Onboarding
 

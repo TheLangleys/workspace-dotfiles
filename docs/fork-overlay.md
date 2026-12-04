@@ -14,7 +14,7 @@ chezmoi reads `.chezmoidata/` recursively in lexical path order, and later files
 upstream file, so it overrides them. The rule for a key is:
 
 - A map is merged key by key. Set only the keys you change.
-- A list is replaced as a whole. To change one operator, restate all of them.
+- A list is replaced as a whole. Restate the whole list when changing operators, `tools` or `brew_taps`. See the [tool manifest](tools.md).
 - A scalar is replaced.
 
 Do not edit `.chezmoidata/operators.yml` or any other upstream data file in a fork.

@@ -14,7 +14,7 @@ TESTS = Path(__file__).with_name("test_skills.py")
 spec = importlib.util.spec_from_file_location("test_skills", TESTS)
 tests = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tests)
-SOURCE = tests.SCRIPT.read_text()
+SOURCE = tests.render_template(tests.SCRIPT)
 MUTATIONS = [
     ("dirty guard", 'if branch != "main" or git(source, "status", "--porcelain"):',
      'if branch != "main":', "test_dirty_or_branch_checkout_is_preserved_and_not_built"),

@@ -78,7 +78,12 @@ class InstallScriptsTests(unittest.TestCase):
     def render(self, entries=None):
         command = ["chezmoi", "--source", str(REPO), "execute-template"]
         if entries is not None:
-            self.data.write_text(json.dumps({"install_scripts": entries}))
+            tools = [
+                {"name": entry["name"], "description": "Test install script",
+                 "install": {"script": {key: value for key, value in entry.items() if key != "name"}}}
+                for entry in entries
+            ]
+            self.data.write_text(json.dumps({"tools": tools}))
             command += ["--override-data-file", str(self.data)]
         result = subprocess.run(
             command, input=TEMPLATE.read_text(), env=self.env, text=True, capture_output=True, timeout=30

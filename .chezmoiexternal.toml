@@ -1,4 +1,4 @@
-# Skills are managed by `skills sync` (run_after_update-skills.sh), including
+# Skills are managed by `skills sync` (run_after_update-skills.sh.tmpl), including
 # cloning and fast-forward updates. An external at ~/.agents/skills would fight
 # the generated view and prevent migration of existing clones with worktrees.
 # The writable source is ~/.local/share/skills/base; see docs/skills.md.

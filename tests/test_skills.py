@@ -4,7 +4,7 @@ Task is replaced only in orchestration tests. Set SKILLS_TEST_BASE to a checkout
 of skills main to also exercise its real locked builder (first run needs network).
 """
 
-import importlib.machinery
+from functools import cache
 import fcntl
 import io
 import importlib.util
@@ -16,17 +16,30 @@ import select
 import sys
 import subprocess
 import tempfile
+from types import ModuleType
 import unittest
 from unittest.mock import patch
 
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "dot_local/bin/executable_skills"
-loader = importlib.machinery.SourceFileLoader("skills_sync", str(SCRIPT))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-SYNC = importlib.util.module_from_spec(spec)
-with patch("sys.dont_write_bytecode", True):
-    loader.exec_module(SYNC)
+SCRIPT = REPO / "dot_local/bin/executable_skills.tmpl"
+
+
+@cache
+def render_template(template):
+    return subprocess.run(
+        ["chezmoi", "--source", str(REPO), "execute-template", "--file", str(template)],
+        text=True, capture_output=True, timeout=30, check=True,
+    ).stdout
+
+
+def load_sync_module():
+    module = ModuleType("skills_sync")
+    exec(compile(render_template(SCRIPT), str(SCRIPT), "exec"), module.__dict__)
+    return module
+
+
+SYNC = load_sync_module() if shutil.which("chezmoi") else None
 FAKE_TASK = '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[1:]
@@ -44,6 +57,7 @@ if not output.is_symlink():
 '''
 
 
+@unittest.skipUnless(shutil.which("chezmoi"), "chezmoi is not installed")
 class SkillsFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="skills-test-")
@@ -57,6 +71,9 @@ class SkillsFixture(unittest.TestCase):
         self.overlay_name = SYNC.PROJECT_OVERLAY
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        self.script = self.bin / "skills"
+        self.script.write_text(render_template(SCRIPT) if SCRIPT.suffix == ".tmpl" else SCRIPT.read_text())
+        self.script.chmod(0o755)
         (self.bin / "task").write_text(FAKE_TASK)
         (self.bin / "task").chmod(0o755)
         (self.bin / "uv").write_text(
@@ -105,7 +122,7 @@ class SkillsFixture(unittest.TestCase):
 
     def sync(self, **env):
         return subprocess.run(
-            [str(SCRIPT), "sync", "--workspace-root", str(self.workspace),
+            [str(self.script), "sync", "--workspace-root", str(self.workspace),
              "--workspace-overlay", str(self.overlay)],
             env={**self.env, **env}, text=True, capture_output=True, timeout=180,
         )
@@ -295,7 +312,7 @@ class SkillsTests(SkillsFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         binary = self.home / ".local/bin/skills"
         self.assertTrue(os.access(binary, os.X_OK))
-        self.assertEqual(binary.read_bytes(), SCRIPT.read_bytes())
+        self.assertEqual(binary.read_bytes(), self.script.read_bytes())
 
     def test_dirty_or_branch_checkout_is_preserved_and_not_built(self):
         (self.shared / "example/SKILL.md").write_text("uncommitted")
@@ -340,7 +357,7 @@ class SkillsTests(SkillsFixture):
         with (state / "sync.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             process = subprocess.Popen(
-                [sys.executable, "-u", "-c", runner, str(SCRIPT), "sync", "--workspace-root", str(self.workspace),
+                [sys.executable, "-u", "-c", runner, str(self.script), "sync", "--workspace-root", str(self.workspace),
                  "--workspace-overlay", str(self.overlay)], env=self.env, text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
@@ -540,13 +557,14 @@ class SkillsTests(SkillsFixture):
         binary.parent.mkdir(parents=True)
         binary.write_text("#!/bin/sh\necho sync-called >&2\nexit 9\n")
         binary.chmod(0o755)
-        result = subprocess.run(["sh", str(REPO / "run_after_update-skills.sh")],
+        result = subprocess.run(["sh"], input=render_template(REPO / "run_after_update-skills.sh.tmpl"),
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn("sync-called", result.stderr)
         self.assertIn("skills sync failed", result.stderr)
 
 
+@unittest.skipUnless(shutil.which("chezmoi"), "chezmoi is not installed")
 class WorkspaceOrgTests(unittest.TestCase):
     """The skills clone URL follows the workspace's org, and keeps Wyrd's as the default."""
 

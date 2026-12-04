@@ -24,12 +24,14 @@ export GH_REPO="{{ $org }}/workspace-dotfiles"
 {{ end -}}
 gh="$HOME/.local/bin/gh"
 dir="$HOME/.local/share/gh/extensions"
-for ext in \
-  yuler/gh-download \
-  seachicken/gh-poi \
-  agynio/gh-pr-review \
-  github/gh-stack
-do
+extensions=(
+{{- range .tools -}}
+{{- with get (get . "install" | default dict) "gh_extension" }}
+  {{ .repository | shellQuote }}
+{{- end -}}
+{{- end }}
+)
+for ext in "${extensions[@]}"; do
   name=${ext#*/}
   if [ -d "$dir/$name" ]; then
     "$gh" extension upgrade "$name" || echo "gh-extensions: could not upgrade $name; keeping the installed version" >&2

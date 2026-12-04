@@ -14,7 +14,12 @@ import tempfile
 
 
 WORKSPACE_CONFIG = Path("/etc/workspace/config.yml")
-DEFAULT_ORG = "wyrd-company"
+{{- range .tools }}
+{{- with get (get . "install" | default dict) "skills" }}
+DEFAULT_ORG = {{ .owner | toJson }}
+SKILLS_REPOSITORY = {{ .repository | toJson }}
+{{- end }}
+{{- end }}
 
 
 def workspace_org(config=None):
@@ -35,7 +40,7 @@ def workspace_org(config=None):
     return next((c for c in candidates if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", c)), DEFAULT_ORG)
 
 
-URL = f"https://github.com/{workspace_org()}/skills.git"
+URL = f"https://github.com/{workspace_org()}/{SKILLS_REPOSITORY}.git"
 # Operator option A: .skills avoids a project repository named skills.
 # https://github.com/wyrd-company/skills/issues/27 (workspace overlay stays /skills).
 PROJECT_OVERLAY = ".skills"

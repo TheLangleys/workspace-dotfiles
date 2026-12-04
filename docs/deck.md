@@ -1,8 +1,6 @@
 # Deck
 
-[Deck](https://wyrd.foo/tools/deck) lets agents hold Discord conversations: `deck post`, `deck listen`,
-`deck reply`, `deck inbox`. The CLI (from `dot_Brewfile`) talks over SSH to a Deck service, which holds the bot
-tokens. `deck skill` prints its instructions for agents.
+[Deck](https://wyrd.foo/tools/deck) lets agents hold Discord conversations with `deck post`, `deck listen`, `deck reply` and `deck inbox`. Homebrew installs the CLI from the [tool manifest](tools.md). It talks over SSH to a Deck service, which holds the bot tokens. `deck skill` prints its instructions for agents.
 
 chezmoi writes `~/.config/deck/config.yml` from `dot_config/deck/config.yml.tmpl` and `.chezmoidata/deck.yml`:
 

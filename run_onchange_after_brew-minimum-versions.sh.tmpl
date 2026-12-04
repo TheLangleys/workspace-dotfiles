@@ -1,0 +1,34 @@
+#!/bin/bash
+# brew bundle can leave an older formula installed. Upgrade tools whose workspace integration requires a minimum version.
+set -e
+
+too_old() {
+  installed=$("$binary" --version)
+  [ "$(printf '%s\n%s\n' "$minimum" "$installed" | sort -V | head -n1)" != "$minimum" ]
+}
+
+ensure_minimum_version() {
+  local binary=$1 formula=$2 minimum=$3 installed
+  command -v "$binary" >/dev/null || return 0
+  too_old || return 0
+  echo "$binary $installed is older than $minimum: upgrading" >&2
+  brew upgrade "$formula" || true
+  # A stale tap can report the old release as current, even after a refresh that partially fails.
+  if too_old; then
+    brew update --quiet || true
+    brew upgrade "$formula" || true
+  fi
+  if too_old; then
+    echo "$binary is still $installed after brew upgrade; $minimum or later is needed. Run: brew update && brew upgrade $formula" >&2
+    return 1
+  fi
+}
+
+{{ range .tools -}}
+{{- $tool := . -}}
+{{- with get (get . "install" | default dict) "brew" -}}
+{{- if get . "minimum_version" -}}
+ensure_minimum_version {{ $tool.name | shellQuote }} {{ .formula | shellQuote }} {{ .minimum_version | shellQuote }}
+{{ end -}}
+{{- end -}}
+{{- end -}}

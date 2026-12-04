@@ -1,24 +1,14 @@
 # npm packages
 
-`dot_npm-packages` lists the global npm packages, one per line. Add or remove a line, then `chezmoi apply`.
+Add or remove a tool with an `npm` install entry in the [tool manifest](tools.md), then run `chezmoi apply`. Chezmoi generates `~/.npm-packages` from those entries.
 
-The devcontainer sets `NPM_CONFIG_PREFIX=~/.npm-global`, so `npm install -g` puts commands in `~/.npm-global/bin`.
-That directory is not on `PATH`, and is left off on purpose: editing `PATH` in `devcontainer.json` overrides what
-devcontainer features add to it. `~/.local/bin` is on `PATH` for login shells, scripts and agents, so commands are
-linked there instead.
+The devcontainer sets `NPM_CONFIG_PREFIX=~/.npm-global`, so `npm install -g` puts commands in `~/.npm-global/bin`. The dotfiles link those commands into `~/.local/bin`, which is on `PATH` for login shells, scripts and agents.
 
 ## How it runs
 
-1. `run_onchange_dot_npm-packages.sh.tmpl` runs `npm install -g` with the list whenever `dot_npm-packages` or the
-   script changes. npm 11 skips package install scripts unless the package is in `--allow-scripts`; add a package to
-   that flag when it needs its `postinstall` (npm warns `install-scripts ... not yet covered by allowScripts`).
-2. `run_after_npm-bins.sh` runs on every apply. For each listed package it reads the `bin` field of its
-   `package.json` and links each command into `~/.local/bin`, pointing at `~/.npm-global/bin/<command>`. It removes
-   links into `~/.npm-global/bin` for commands no longer listed. A file or another link already in `~/.local/bin`
-   (such as the `gh` and `git` shims) is left alone with a warning. A listed package that is not installed fails the
-   run after the rest are linked.
+1. `run_onchange_dot_npm-packages.sh.tmpl` installs the packages when the generated list or installer changes. Set `install.npm.allow_scripts: true` on a package that needs its npm lifecycle scripts, such as `postinstall`. The runner adds its package name to npm 11's `--allow-scripts` option.
+2. `run_after_npm-bins.sh` reads the `bin` field of each installed package's `package.json` and links each command into `~/.local/bin`. It removes links into the npm global bin for commands that left the list. It keeps any preexisting file or unrelated link, such as the `gh` or `git` shim. A missing package fails the run after the script links the rest.
 
-Removing a package does not uninstall it: `~/.npm-global` is a bind mount shared with other workspaces, which may
-still use it. Only its links go.
+Removing a package only removes its links. `~/.npm-global` is a bind mount shared with other workspaces that may still use the package.
 
-Tests: `python3 -m unittest tests.test_npm_bins`.
+Run `python3 -m unittest tests.test_npm_bins` to check link creation and cleanup.

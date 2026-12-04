@@ -1,1 +1,0 @@
-# Global Python CLI tools installed with uv.

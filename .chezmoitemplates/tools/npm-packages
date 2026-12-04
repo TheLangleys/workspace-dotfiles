@@ -1,0 +1,5 @@
+{{- range .tools -}}
+{{- with get (get . "install" | default dict) "npm" -}}
+{{ printf "%s\n" .package }}
+{{- end -}}
+{{- end -}}

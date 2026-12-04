@@ -314,7 +314,7 @@ cmd_release_quiet() { with_lock do_release "$db" true false "$1"; }
 
 # --- main ------------------------------------------------------------------------------------------------------
 
-command -v skate >/dev/null 2>&1 || fail "skate is not installed (dot_Brewfile: charmbracelet/tap/skate)"
+command -v skate >/dev/null 2>&1 || fail "skate is not installed (tools.yml: charmbracelet/tap/skate)"
 command -v jq >/dev/null 2>&1 || fail "jq is not installed"
 
 db=${LEDGER_DB:-${T3CODE_THREAD_ID:-}}

@@ -4,7 +4,7 @@
 #
 # The key is at kv/workspace/boat, field api_key. It is passed to boat as BOAT_API_KEY and never
 # written to disk, so a rotation applies to the next call. A BOAT_API_KEY already set is used as is.
-# The binary is the one .chezmoidata/install-scripts.yml installs, ~/.ascii/bin/boat.
+# The binary is the one .chezmoidata/tools.yml installs, ~/.ascii/bin/boat.
 set -euo pipefail
 
 path=kv/workspace/boat

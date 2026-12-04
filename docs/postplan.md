@@ -1,7 +1,6 @@
 # Postplan
 
-[Postplan](https://postplan.dev) uploads static HTML. The CLI is installed from `dot_npm-packages`. See
-[npm-packages.md](npm-packages.md).
+[Postplan](https://postplan.dev) uploads static HTML. npm installs the CLI from the [tool manifest](tools.md). See [npm-packages.md](npm-packages.md).
 
 ## API key
 

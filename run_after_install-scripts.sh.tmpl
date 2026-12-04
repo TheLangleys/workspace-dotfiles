@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs on every apply: installs each tool in .chezmoidata/install-scripts.yml with its vendor's install.sh.
+# Runs on every apply: installs each tool with a script entry in .chezmoidata/tools.yml.
 # A tool whose binary exists and whose entry is unchanged since it installed is skipped without a download.
 # Changing the entry (url, args, env, sha256) or losing the binary reinstalls it. See docs/install-scripts.md.
 set -uo pipefail
@@ -93,12 +93,15 @@ install_script() {
   failed+=("$name")
 }
 
-{{ range .install_scripts -}}
+{{ range .tools -}}
+{{- $tool := . -}}
+{{- with get (get . "install" | default dict) "script" -}}
 entry_env=({{ range $key, $value := get . "env" | default dict }} {{ printf "%s=%v" $key $value | shellQuote }}{{ end }} )
 entry_sed=({{ range get . "sed" | default list }} {{ toString . | shellQuote }}{{ end }} )
 entry_args=({{ range get . "args" | default list }} {{ toString . | shellQuote }}{{ end }} )
-install_script {{ get . "name" | toString | shellQuote }} {{ get . "url" | toString | shellQuote }} {{ get . "bin" | toString | shellQuote }} {{ get . "shell" | default "sh" | toString | shellQuote }} {{ get . "sha256" | toString | shellQuote }} {{ . | toJson | sha256sum }}
+install_script {{ $tool.name | shellQuote }} {{ get . "url" | toString | shellQuote }} {{ get . "bin" | toString | shellQuote }} {{ get . "shell" | default "sh" | toString | shellQuote }} {{ get . "sha256" | toString | shellQuote }} {{ merge (dict "name" $tool.name) . | toJson | sha256sum }}
 
+{{ end -}}
 {{ end -}}
 if [ ${#failed[@]} -gt 0 ]; then
   echo "install-scripts: failed: ${failed[*]}" >&2

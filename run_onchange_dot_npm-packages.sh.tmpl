@@ -1,5 +1,15 @@
 #!/bin/bash
-# dot_npm-packages hash: {{ include "dot_npm-packages" | sha256sum }}
-# Packages whose install scripts npm 11 may run; it skips the rest. See docs/npm-packages.md.
+# npm package list hash: {{ includeTemplate "tools/npm-packages" . | sha256sum }}
 set -e
-xargs npm install -g --allow-scripts=agent-browser < {{ joinPath .chezmoi.sourceDir "dot_npm-packages" | quote }}
+{{- $allowed := list }}
+{{- range .tools }}
+{{-   with get (get . "install" | default dict) "npm" }}
+{{-     if get . "allow_scripts" }}
+{{-       $allowed = append $allowed (regexFind "^(@[^/]+/)?[^@]+" .package) }}
+{{-     end }}
+{{-   end }}
+{{- end }}
+mapfile -t packages < "$HOME/.npm-packages"
+if [ "${#packages[@]}" -gt 0 ]; then
+  npm install -g{{ if $allowed }} {{ printf "--allow-scripts=%s" (join "," $allowed) | shellQuote }}{{ end }} "${packages[@]}"
+fi

@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workspace tools",
+  "type": "object",
+  "required": ["brew_taps", "tools"],
+  "additionalProperties": false,
+  "properties": {
+    "brew_taps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/githubRepository" },
+          "trusted": { "type": "boolean" }
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/tool" },
+      "contains": {
+        "required": ["install"],
+        "properties": { "install": { "required": ["skills"] } }
+      },
+      "minContains": 0,
+      "maxContains": 1
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    "githubRepository": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$" },
+    "singleLine": { "type": "string", "minLength": 1, "pattern": "^[^\\r\\n]+$" },
+    "tool": {
+      "type": "object",
+      "required": ["name", "description"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "description": { "$ref": "#/$defs/singleLine" },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(\\.local/bin/[A-Za-z0-9][A-Za-z0-9._+-]*|\\.claude/cc)$"
+          }
+        },
+        "install": { "$ref": "#/$defs/install" }
+      }
+    },
+    "install": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "brew": {
+          "type": "object",
+          "required": ["formula"],
+          "additionalProperties": false,
+          "properties": {
+            "formula": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/)?[A-Za-z0-9][A-Za-z0-9._+@-]*$"
+            },
+            "minimum_version": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)+$" }
+          }
+        },
+        "npm": {
+          "type": "object",
+          "required": ["package"],
+          "additionalProperties": false,
+          "properties": {
+            "package": {
+              "type": "string",
+              "pattern": "^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(@[^\\s]+)?$"
+            },
+            "allow_scripts": { "type": "boolean" }
+          }
+        },
+        "pip": {
+          "type": "object",
+          "required": ["requirement"],
+          "additionalProperties": false,
+          "properties": {
+            "requirement": { "type": "string", "pattern": "^[A-Za-z0-9][^\\r\\n]*$" }
+          }
+        },
+        "script": {
+          "type": "object",
+          "required": ["url", "bin"],
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "pattern": "^https://[^\\s]+$" },
+            "bin": { "$ref": "#/$defs/singleLine" },
+            "shell": { "$ref": "#/$defs/singleLine" },
+            "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": {
+              "type": "object",
+              "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+              "additionalProperties": { "type": ["string", "number", "boolean"] }
+            },
+            "sed": { "type": "array", "items": { "$ref": "#/$defs/singleLine" } }
+          }
+        },
+        "gh_extension": {
+          "type": "object",
+          "required": ["repository"],
+          "additionalProperties": false,
+          "properties": { "repository": { "$ref": "#/$defs/githubRepository" } }
+        },
+        "skills": {
+          "type": "object",
+          "required": ["owner", "repository"],
+          "additionalProperties": false,
+          "properties": {
+            "owner": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$" },
+            "repository": { "$ref": "#/$defs/name" }
+          }
+        }
+      }
+    }
+  }
+}

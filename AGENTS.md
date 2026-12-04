@@ -6,9 +6,7 @@ Secrets come from OpenBao through the Wyrwood vault socket; the container holds 
 
 The AWS CLI is configured for Cloudflare R2, one profile per bucket, with keys read from OpenBao on each call. See `docs/aws-cli.md`.
 
-Tools come from `dot_Brewfile`, `dot_npm-packages` and `dot_config/python/global-requirements.txt`, each installed by a
-`run_onchange_` script. A tool whose only install is the vendor's `install.sh` goes in `.chezmoidata/install-scripts.yml`.
-See `docs/install-scripts.md`. npm commands are linked into `~/.local/bin`; see `docs/npm-packages.md`.
+Declare workspace tools in `.chezmoidata/tools.yml`. See [Tool manifest](docs/tools.md) for the schema and how to add a tool or installer.
 
 Deck, the Discord conversation CLI, is configured from `.chezmoidata/deck.yml`. See `docs/deck.md`.
 

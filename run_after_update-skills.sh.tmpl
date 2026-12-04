@@ -1,3 +1,5 @@
+{{- range .tools -}}
+{{- if hasKey (get . "install" | default dict) "skills" -}}
 #!/bin/sh
 # Every apply updates the clean main clone, builds overlays, and maintains the
 # harness views. Failed pulls keep the current source; failed builds keep the
@@ -5,3 +7,5 @@
 if ! "$HOME/.local/bin/skills" sync; then
     echo "update-skills: skills sync failed; keeping the previous skills installation" >&2
 fi
+{{ end -}}
+{{- end -}}

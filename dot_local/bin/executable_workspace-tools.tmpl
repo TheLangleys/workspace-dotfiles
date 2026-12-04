@@ -1,0 +1,10 @@
+#!/bin/sh
+cat <<'WORKSPACE_TOOLS'
+{{- $descriptions := dict }}
+{{- range .tools }}
+{{-   $_ := set $descriptions .name .description }}
+{{- end }}
+{{- range $name, $description := $descriptions }}
+{{ $name }}{{ "\t" }}{{ $description }}
+{{- end }}
+WORKSPACE_TOOLS

@@ -6,6 +6,8 @@ configuration is managed here. Common settings go in `/etc` when supported by
 the application. When an application requires a user configuration file,
 dotfiles manages that file while preserving settings the application writes.
 
+The [tool manifest](docs/tools.md) declares which tools chezmoi installs and how to add them.
+
 Claude Code's Xolotl MCP connection is added to `~/.claude.json` by a chezmoi
 modify template. It reads `xolotl_url` from `/etc/workspace/config.yml` and uses
 the `/usr/local/bin/xolotl-mcp-headers` helper installed by workspace-ansible.

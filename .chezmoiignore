@@ -15,3 +15,46 @@ README.md
 # (docs/vault.md). Until then the file already there, if any, is left alone, so a dotfiles update that runs
 # before ansible-sync keeps the config that works.
 {{ if not (stat .gh_app_token.config) }}.config/gh-vault-agent-app-token/config.yml{{ end }}
+
+# Install declarations select their package manager and any repo-owned helper files.
+{{- $mechanisms := index (include ".chezmoitemplates/tools.schema.json" | fromJson) "$defs" "install" "properties" }}
+{{- $files := dict }}
+{{- range .tools }}
+{{-   if hasKey . "install" }}
+{{-     if not (and (kindIs "map" .install) (eq (len .install) 1)) }}
+{{-       fail (printf "tools.yml: %s must declare exactly one install mechanism" .name) }}
+{{-     end }}
+{{-     range $mechanism, $settings := .install }}
+{{-       if not (hasKey $mechanisms $mechanism) }}
+{{-         fail (printf "tools.yml: unknown install mechanism %q" $mechanism) }}
+{{-       end }}
+{{-       if eq $mechanism "skills" }}
+{{-         $_ := set $files ".local/bin/skills" true }}
+{{-       end }}
+{{-       $shape := index $mechanisms $mechanism }}
+{{-       if not (kindIs "map" $settings) }}
+{{-         fail (printf "tools.yml: %s install settings must be a map" $mechanism) }}
+{{-       end }}
+{{-       range $shape.required }}
+{{-         if not (hasKey $settings .) }}
+{{-           fail (printf "tools.yml: %s install requires %q" $mechanism .) }}
+{{-         end }}
+{{-       end }}
+{{-       range keys $settings }}
+{{-         if not (hasKey $shape.properties .) }}
+{{-           fail (printf "tools.yml: unknown %s install field %q" $mechanism .) }}
+{{-         end }}
+{{-       end }}
+{{-     end }}
+{{-   end }}
+{{-   range get . "files" | default list }}
+{{-     $_ := set $files . true }}
+{{-   end }}
+{{- end }}
+{{- range glob (joinPath .chezmoi.sourceDir "dot_local/bin/*") }}
+{{-   $target := printf ".local/bin/%s" (base . | trimPrefix "executable_" | trimSuffix ".tmpl") }}
+{{-   if not (hasKey $files $target) }}
+{{ $target }}
+{{-   end }}
+{{- end }}
+{{ if not (hasKey $files ".claude/cc") }}.claude/cc{{ end }}

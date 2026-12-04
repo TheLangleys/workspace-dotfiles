@@ -1,0 +1,331 @@
+# yaml-language-server: $schema=../.chezmoitemplates/tools.schema.json
+brew_taps:
+  - name: anomalyco/tap
+    trusted: true
+  - name: antopolskiy/tap
+    trusted: true
+  - name: charmbracelet/tap
+    trusted: true
+  - name: dotenvx/brew
+    trusted: true
+  - name: equinix-labs/otel-cli
+    trusted: true
+  - name: wyrd-company/tools
+    trusted: true
+  - name: xo/xo
+    trusted: true
+
+# The order is preserved within each install mechanism.
+tools:
+  - name: agent-svgtools
+    description: closes the feedback loop for AI coding agents authoring SVG files from raster reference images
+    install:
+      brew:
+        formula: wyrd-company/tools/agent-svgtools
+
+  - name: awscli
+    description: manage your AWS services
+    install:
+      brew:
+        formula: awscli
+
+  - name: beholder
+    description: indexes symbols, complexity, references, and cohesion, then compares revisions to rank the structural risk in a change.
+    install:
+      brew:
+        formula: wyrd-company/tools/beholder
+
+  - name: deck
+    description: Discord client that posts questions, reads replies and connects each conversation to its local session
+    install:
+      brew:
+        formula: wyrd-company/tools/deck
+
+  - name: envconsul
+    description: launch a subprocess with environment variables populated from OpenBao/Vault.
+    install:
+      brew:
+        formula: envconsul
+
+  - name: freeze
+    description: generates PNGs, SVGs, and WebPs of code and terminal output alike.
+    install:
+      brew:
+        formula: charmbracelet/tap/freeze
+
+  - name: gh
+    description: brings GitHub to your terminal.
+    files:
+      - .local/bin/gh
+    install:
+      brew:
+        formula: gh
+
+  - name: gifsicle
+    description: create, edit, and get information about GIF images and animations.
+    install:
+      brew:
+        formula: gifsicle
+
+  - name: glow
+    description: render markdown on the CLI, with pizzazz!
+    install:
+      brew:
+        formula: glow
+
+  - name: gum
+    description: highly configurable, ready-to-use utilities to help you write useful shell scripts and dotfile aliases with just a few lines of code.
+    install:
+      brew:
+        formula: gum
+
+  - name: gitpr
+    description: turns worktree branches into lightweight pull requests against your local default branch — no server, no remote, no forge.
+    install:
+      brew:
+        formula: wyrd-company/tools/gitpr
+
+  - name: imagemagick
+    description: software suite for creating, editing, converting, and manipulating images in over 200 formats.
+    install:
+      brew:
+        formula: imagemagick
+
+  - name: intentional
+    description: intent-driven polyglot release and versioning
+    install:
+      brew:
+        formula: wyrd-company/tools/intentional
+
+  - name: jq
+    description: JSON processor
+    install:
+      brew:
+        formula: jq
+
+  - name: kanban-md
+    description: file-based Kanban
+    install:
+      brew:
+        formula: antopolskiy/tap/kanban-md
+
+  - name: lefthook
+    description: Git hooks manager
+    install:
+      brew:
+        formula: lefthook
+
+  - name: ntfy
+    description: simple HTTP-based pub-sub notification service
+    install:
+      brew:
+        formula: ntfy
+
+  - name: bao
+    description: interact with an OpenBao secrets management server
+    install:
+      brew:
+        formula: openbao
+
+  - name: otel-cli
+    description: a command-line tool for sending OpenTelemetry traces
+    install:
+      brew:
+        formula: otel-cli
+
+  - name: pipx
+    description: installs and runs Python command-line applications in isolated virtual environments while exposing their executables on your PATH
+    install:
+      brew:
+        formula: pipx
+
+  - name: prettier
+    description: an opinionated code formatter
+    install:
+      brew:
+        formula: prettier
+
+  - name: rg
+    description: a line-oriented search tool that recursively searches the current directory for a regex pattern
+    install:
+      brew:
+        formula: ripgrep
+
+  - name: rumdl
+    description: Markdown checking and formatting
+    install:
+      brew:
+        formula: rumdl
+
+  - name: ryl
+    description: YAML linter and formatter
+    install:
+      brew:
+        formula: ryl
+
+  - name: seek
+    description: web search, research & scraping
+    install:
+      brew:
+        formula: wyrd-company/tools/seek-cli
+        minimum_version: 0.4.0
+
+  - name: skate
+    description: local key-value store
+    install:
+      brew:
+        formula: charmbracelet/tap/skate
+
+  - name: task
+    description: cross-platform build tool
+    install:
+      brew:
+        formula: go-task
+
+  - name: toha
+    description: generate projects and files from templates
+    install:
+      brew:
+        formula: wyrd-company/tools/toha
+
+  - name: uv
+    description: Python package and project manager
+    install:
+      brew:
+        formula: uv
+
+  - name: vhs
+    description: write terminal GIFs as code for integration testing and demoing your CLI tools.
+    install:
+      brew:
+        formula: vhs
+
+  - name: yq
+    description: YAML processor
+    install:
+      brew:
+        formula: yq
+
+  - name: zellij
+    description: a terminal-multiplexer
+    install:
+      brew:
+        formula: zellij
+
+  - name: agent-browser
+    description: gives an AI agent a browser it can drive one command at a time
+    install:
+      npm:
+        package: agent-browser
+        allow_scripts: true
+
+  - name: mnemonic
+    description: store and retrieve project and operator memory
+    install:
+      npm:
+        package: "@danielmarbach/mnemonic-mcp"
+
+  - name: postplan
+    description: publishing static HTML drafts from agents
+    install:
+      npm:
+        package: postplan
+
+  - name: t3code
+    description: control T3 Code from the command line
+    install:
+      npm:
+        package: "@wyrd-company/t3code-cli"
+
+  - name: boat
+    description: gives you sandboxes. A sandbox is a full Linux virtual machine with its own disk. You stop it to stop paying. You can resume it with the same disk for at least 14 days.
+    files:
+      - .local/bin/boat
+    install:
+      script:
+        url: https://boat.dev/install
+        bin: ~/.ascii/bin/boat
+        env:
+          SHELL: /bin/sh
+        sed:
+          - 's|"\$INSTALL_DIR/\$MODE" onboard < /dev/tty|:|'
+          - 's|"\$INSTALL_DIR/\$MODE" onboard|:|'
+
+  - name: gh-download
+    description: download files and directories from GitHub repositories
+    install:
+      gh_extension:
+        repository: yuler/gh-download
+
+  - name: gh-poi
+    description: clean up local branches after pull requests merge
+    install:
+      gh_extension:
+        repository: seachicken/gh-poi
+
+  - name: gh-pr-review
+    description: submit pull request reviews and reply to review comments
+    install:
+      gh_extension:
+        repository: agynio/gh-pr-review
+
+  - name: gh-stack
+    description: work with stacks of pull requests
+    install:
+      gh_extension:
+        repository: github/gh-stack
+
+  - name: skills
+    description: sync shared workspace skills and build the harness views
+    install:
+      skills:
+        owner: wyrd-company
+        repository: skills
+
+  - name: agy-git-operator-hook
+    description: require a Git operator for Antigravity commands that write history
+    files:
+      - .local/bin/agy-git-operator-hook
+
+  - name: aws-bao-credentials
+    description: read AWS credentials through OpenBao for the AWS CLI
+    files:
+      - .local/bin/aws-bao-credentials
+
+  - name: claude-code
+    description: workspace wrapper for launching Claude Code
+    files:
+      - .claude/cc
+
+  - name: dagu
+    description: workflow orchestrator
+
+  - name: docker
+    description: run applications in containers
+
+  - name: gh-vault-agent-app-token
+    description: mint GitHub App tokens through OpenBao, installed by workspace-ansible
+
+  - name: git
+    description: workspace Git entry points that select the operator for commits and pushes
+    files:
+      - .local/bin/git
+      - .local/bin/git-as
+      - .local/bin/git-operator
+      - .local/bin/git-pull-main
+      - .local/bin/git-ssh-guard
+
+  - name: ledger
+    description: record what a thread or task acquires (sandboxes, worktrees, branches, ...) and how to clean it up
+    files:
+      - .local/bin/ledger
+
+  - name: pushover
+    description: send notifications through Pushover
+    files:
+      - .local/bin/pushover
+
+  - name: workspace-tools
+    description: List the workspace's declared tools and what they do
+    files:
+      - .local/bin/workspace-tools

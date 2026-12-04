@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs on every apply, after dot_npm-packages installs: links the commands of each package in ~/.npm-packages into
+# Runs on every apply, after the global npm packages install: links the commands of each package in ~/.npm-packages into
 # ~/.local/bin, which scripts and agents have on PATH; the npm global bin is not. Removes links it made for packages
 # no longer listed. Does not replace a file or another link already in ~/.local/bin. See docs/npm-packages.md.
 set -uo pipefail

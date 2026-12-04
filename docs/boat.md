@@ -1,7 +1,6 @@
 # Boat
 
-[Boat](https://boat.dev) is installed by its vendor's install script, through `.chezmoidata/install-scripts.yml`
-(see [install-scripts.md](install-scripts.md)), to `~/.ascii/bin/boat`.
+[Boat](https://boat.dev) is installed to `~/.ascii/bin/boat` by the vendor script in the [tool manifest](tools.md). See [Install scripts](install-scripts.md) for how it runs.
 
 The vendor's script, and why the entry sets what it does:
 

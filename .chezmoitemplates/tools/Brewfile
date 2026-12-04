@@ -1,0 +1,8 @@
+{{- range .brew_taps -}}
+{{ printf "tap %q" .name }}{{ if get . "trusted" }}, trusted: true{{ end }}
+{{ end }}
+{{ range .tools -}}
+{{- with get (get . "install" | default dict) "brew" -}}
+{{ printf "brew %q\n" .formula }}
+{{- end -}}
+{{- end -}}

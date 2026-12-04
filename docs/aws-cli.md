@@ -1,6 +1,6 @@
 # AWS CLI (Cloudflare R2)
 
-The AWS CLI (`awscli` in `dot_Brewfile`) is set up for Cloudflare R2's S3 API, with one profile per bucket:
+The AWS CLI (`awscli` in the [tool manifest](tools.md)) is set up for Cloudflare R2's S3 API, with one profile per bucket.
 
 | Profile              | Bucket               | Access                                       |
 | -------------------- | -------------------- | -------------------------------------------- |
