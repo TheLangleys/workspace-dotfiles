@@ -7,9 +7,11 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 
@@ -38,6 +40,8 @@ class ToolsTests(unittest.TestCase):
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "HOME": str(self.home),
             "TOOLS_TEST_LOG": str(self.log),
+            "NPM_CONFIG_PREFIX": str(self.home / ".npm-global"),
+            "UV_TOOL_DIR": str(self.home / ".local/share/uv/tools"),
         }
         self.command = [
             "chezmoi", "--source", str(REPO), "--destination", str(self.home), "--config", str(self.config),
@@ -194,12 +198,96 @@ class ToolsTests(unittest.TestCase):
         core = (REPO / ".includes/CORE-INSTRUCTIONS.md").read_text()
         self.assertIn("Run `workspace-tools`", core)
 
+    def test_concurrent_npm_install_proceeds_after_lock_holder_fails(self):
+        shared = self.root / "shared"
+        shared.mkdir()
+        first_home = self.home
+        second_home = self.root / "second"
+        second_home.mkdir()
+        for home, package in ((first_home, "first"), (second_home, "second")):
+            (home / ".npm-global").symlink_to(shared, target_is_directory=True)
+            (home / ".npm-packages").write_text(package + "\n")
+
+        script = self.root / "install.sh"
+        script.write_text(self.render("run_onchange_dot_npm-packages.sh.tmpl"))
+        real_flock = shutil.which("flock")
+        self.assertIsNotNone(real_flock)
+        lock = self.bin / "flock"
+        lock.write_text(
+            "#!/bin/bash\n"
+            'if [[ "$HOME" == "$SECOND_HOME" ]]; then\n'
+            f"  {shlex.quote(real_flock)} --nonblock \"$@\"\n"
+            '  [[ "$?" == 1 ]] || exit 98\n'
+            '  touch "$SHARED/waiting"\n'
+            "fi\n"
+            f'exec {shlex.quote(real_flock)} "$@"\n'
+        )
+        lock.chmod(0o755)
+        npm = self.bin / "npm"
+        npm.write_text(
+            "#!/bin/bash\n"
+            'if [[ "$*" == "prefix -g" ]]; then\n'
+            '  printf "%s\\n" "$NPM_CONFIG_PREFIX"\n'
+            'elif [[ "${!#}" == first ]]; then\n'
+            '  touch "$SHARED/installing"\n'
+            '  for ((i = 0; i < 500; i++)); do\n'
+            '    if [[ -e "$SHARED/waiting" ]]; then\n'
+            '      echo failed >> "$TOOLS_TEST_LOG"\n'
+            "      exit 23\n"
+            "    fi\n"
+            "    sleep 0.02\n"
+            "  done\n"
+            "  exit 99\n"
+            "else\n"
+            '  echo "${!#}" >> "$TOOLS_TEST_LOG"\n'
+            "fi\n"
+        )
+        npm.chmod(0o755)
+
+        def start(home):
+            env = dict(self.env, HOME=str(home), NPM_CONFIG_PREFIX=str(home / ".npm-global"),
+                       SHARED=str(shared), SECOND_HOME=str(second_home))
+            process = subprocess.Popen(["bash", str(script)], env=env)
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+            return process
+
+        first = start(first_home)
+        for _ in range(500):
+            if (shared / "installing").exists():
+                break
+            if first.poll() is not None:
+                self.fail(f"first installer exited early with {first.returncode}")
+            time.sleep(0.02)
+        self.assertTrue((shared / "installing").exists())
+        second = start(second_home)
+        self.assertEqual(first.wait(timeout=15), 23)
+        self.assertEqual(second.wait(timeout=15), 0)
+        self.assertEqual(self.log.read_text().splitlines(), ["failed", "second"])
+
     def test_apply_passes_rendered_lists_and_allow_scripts_to_installers(self):
         for name in ("brew", "npm", "uv"):
             stub = self.bin / name
             stub.write_text(
                 f"#!{sys.executable}\n"
                 "import json, os, sys\n"
+                'if sys.argv[1:] == ["prefix", "-g"]:\n'
+                '    print(os.environ["NPM_CONFIG_PREFIX"])\n'
+                "    sys.exit(0)\n"
+                'if sys.argv[1:] == ["tool", "dir"]:\n'
+                '    print(os.environ["UV_TOOL_DIR"])\n'
+                "    sys.exit(0)\n"
+                'if sys.argv[1:3] == ["tool", "install"]:\n'
+                "    import fcntl\n"
+                '    fd = os.open(os.environ["UV_TOOL_DIR"], os.O_RDONLY)\n'
+                "    try:\n"
+                "        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)\n"
+                "    except BlockingIOError:\n"
+                "        pass\n"
+                "    else:\n"
+                '        sys.exit("uv tool directory is not exclusively locked")\n'
+                "    finally:\n"
+                "        os.close(fd)\n"
                 "with open(os.environ['TOOLS_TEST_LOG'], 'a') as log:\n"
                 "    print(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]), file=log)\n"
             )
@@ -221,7 +309,8 @@ class ToolsTests(unittest.TestCase):
         self.assertTrue((self.home / ".config/python/global-requirements.txt").read_text().endswith("\nprobe>=2\n"))
         self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()], [
             ["brew", "bundle", "--file", str(self.home / ".Brewfile")],
-            ["npm", "install", "-g", "--allow-scripts=@example/probe", "@example/probe@1.2"],
+            ["npm", "install", "-g", "--prefix", self.env["NPM_CONFIG_PREFIX"],
+             "--allow-scripts=@example/probe", "@example/probe@1.2"],
             ["uv", "tool", "install", "--force", "probe>=2"],
         ])
         self.log.unlink()

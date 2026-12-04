@@ -45,3 +45,5 @@ uv run --no-project --with-requirements tests/requirements.txt python3 -m unitte
 ```
 
 The tests validate the manifest against the schema and render the targets in a disposable home. Invalid install keys or shapes fail the schema check. Chezmoi also rejects unknown mechanisms and missing or unknown install fields when it loads the source state.
+
+The GitHub CLI extension and uv tool hooks also use `flock` on their installation directories. Applies that share a directory take turns running that hook, including when their manifests differ. If two manifests request different versions of the same tool in a shared directory, the last successful install determines the shared version.

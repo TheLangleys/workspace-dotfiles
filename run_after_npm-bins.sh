@@ -7,7 +7,13 @@ set -uo pipefail
 packages="$HOME/.npm-packages"
 bin_dir="$HOME/.local/bin"
 [ -r "$packages" ] || exit 0
-prefix=${NPM_CONFIG_PREFIX:-$(npm prefix -g)} || exit 1
+prefix=$(npm prefix -g) || exit 1
+# Keep package manifests and bin targets stable while reconciling local links.
+if [ -s "$packages" ]; then
+  mkdir -p -- "$prefix" || exit 1
+  exec {lock}<"$prefix" || exit 1
+  flock --shared "$lock" || exit 1
+fi
 npm_bin="$prefix/bin"
 mkdir -p "$bin_dir" || exit 1
 

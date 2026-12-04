@@ -11,5 +11,10 @@ set -e
 {{- end }}
 mapfile -t packages < "$HOME/.npm-packages"
 if [ "${#packages[@]}" -gt 0 ]; then
-  npm install -g{{ if $allowed }} {{ printf "--allow-scripts=%s" (join "," $allowed) | shellQuote }}{{ end }} "${packages[@]}"
+  prefix=$(npm prefix -g)
+  mkdir -p -- "$prefix"
+  # Lock the prefix inode so different workspace paths to the same mount contend.
+  exec {lock}<"$prefix"
+  flock --exclusive "$lock"
+  npm install -g --prefix "$prefix"{{ if $allowed }} {{ printf "--allow-scripts=%s" (join "," $allowed) | shellQuote }}{{ end }} "${packages[@]}"
 fi

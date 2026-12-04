@@ -29,9 +29,15 @@ if [ "$owner" != "$FORK_ORG" ]; then
   echo "gh vault-agent-app-token: $GH_LOGIN is not installed on '$owner'" >&2
   exit 2
 fi
+dir="${XDG_DATA_HOME:-$HOME/.local/share}/gh/extensions"
+flock --shared --nonblock --conflict-exit-code 42 "$dir" true
+if [ "$?" != 42 ]; then
+  echo "gh extensions directory is not exclusively locked" >&2
+  exit 3
+fi
 printf '%s owner=%s\n' "$*" "$owner" >> "$FAKE_GH_LOG"
 if [ "$1 $2" = "extension install" ]; then
-  mkdir -p "$HOME/.local/share/gh/extensions/${3#*/}"
+  mkdir -p "$dir/${3#*/}"
 fi
 """
 
@@ -84,6 +90,13 @@ class GhExtensionsTests(unittest.TestCase):
             [f"extension install {ext} owner=acme" for ext in
              ("yuler/gh-download", "seachicken/gh-poi", "agynio/gh-pr-review", "github/gh-stack")],
         )
+
+    def test_locks_the_extensions_directory_under_xdg_data_home(self):
+        data_home = self.root / "custom data"
+        result = self.run_script(self.render(ORG="acme"), XDG_DATA_HOME=str(data_home))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((data_home / "gh/extensions/gh-download").is_dir())
+        self.assertEqual(len(self.installs()), len(EXTENSIONS))
 
     def test_an_inherited_GH_REPO_in_another_organisation_is_replaced(self):
         self.workspace.write_text("org: acme\nupstream_org: wyrd-company\n")

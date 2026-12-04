@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -13,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "run_after_npm-bins.sh"
 
 
-@unittest.skipUnless(shutil.which("node"), "node is not installed")
+@unittest.skipUnless(shutil.which("npm") and shutil.which("node"), "npm and node are required")
 class NpmBinsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="npm-bins-test-")
@@ -52,6 +53,26 @@ class NpmBinsTests(unittest.TestCase):
             self.links(),
             {name: str(self.npm_bin / name) for name in ("plain", "tool", "one", "two")},
         )
+
+    def test_holds_a_shared_prefix_lock_while_reading_manifests(self):
+        self.package("plain", "cli.js")
+        bin_dir = self.home / "test-bin"
+        bin_dir.mkdir(parents=True)
+        node = bin_dir / "node"
+        node.write_text(
+            "#!/bin/bash\n"
+            'if [[ "$1" == -e ]]; then\n'
+            '  flock --exclusive --nonblock --conflict-exit-code 42 "$NPM_CONFIG_PREFIX" true\n'
+            '  [[ "$?" == 42 ]] || exit 1\n'
+            '  flock --shared --nonblock "$NPM_CONFIG_PREFIX" true || exit 1\n'
+            'fi\n'
+            f'exec {shlex.quote(shutil.which("node"))} "$@"\n'
+        )
+        node.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+        result = self.run_script("plain")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.links()), {"plain"})
 
     def test_does_not_link_unlisted_packages(self):
         self.package("listed", "cli.js")

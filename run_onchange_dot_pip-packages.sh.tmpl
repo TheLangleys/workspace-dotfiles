@@ -5,5 +5,11 @@ set -e
 export UV_LINK_MODE=copy
 while IFS= read -r requirement; do
   [[ -z "$requirement" || "$requirement" == "#"* ]] && continue
+  if [[ ! -v lock ]]; then
+    tools_dir=$(uv tool dir)
+    mkdir -p -- "$tools_dir"
+    exec {lock}<"$tools_dir"
+    flock --exclusive "$lock"
+  fi
   uv tool install --force "$requirement"
 done < "$HOME/.config/python/global-requirements.txt"
