@@ -40,7 +40,7 @@
       time-per-task-min: 8.0
 - model: gpt-6.2-astra
   provider: codex
-  description:  Good second opinion for difficult decisions/design work.
+  description: Good second opinion for difficult decisions/design work.
   efforts:
     - effort: xhigh
       pareto: true

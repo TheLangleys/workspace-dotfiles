@@ -4,5 +4,5 @@
 r2:
   buckets:
     - name: assets-wyrd-foo
-      public_url: https://assets.wyrd.foo   # public: objects are served from this custom domain
-    - name: workspace-archives              # private: no public access
+      public_url: https://assets.wyrd.foo  # public: objects are served from this custom domain
+    - name: workspace-archives  # private: no public access

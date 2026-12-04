@@ -7,42 +7,31 @@ The AWS CLI (`awscli` in the [tool manifest](tools.md)) is set up for Cloudflare
 | `assets-wyrd-foo`    | `assets-wyrd-foo`    | Public, served at `https://assets.wyrd.foo/` |
 | `workspace-archives` | `workspace-archives` | Private, for archiving                       |
 
-Uploads to the public bucket are how agents attach images to issues and pull requests. `gh --attach` does not work
-with the GitHub App tokens agents use: the upload endpoint answers 404 to installation tokens
+Uploads to the public bucket are how agents attach images to issues and pull requests. `gh --attach` does not work with the GitHub App tokens agents use: the upload endpoint answers 404 to installation tokens
 ([cli/cli#14309](https://github.com/cli/cli/issues/14309)).
 
 ## How it fits together
 
 - `.chezmoidata/r2.yml` lists the buckets. Nothing in it is secret.
-- `private_dot_aws/private_config.tmpl` renders `~/.aws/config` (mode 0600, in a 0700 `~/.aws`). It reads the Cloudflare account ID from OpenBao
-  when chezmoi applies, so the account ID stays out of this public repository. The account ID is shared through a
-  `[services r2]` section that sets the S3 endpoint, and each bucket gets a profile that uses it.
-- Each profile's `credential_process` is `~/.local/bin/aws-bao-credentials kv/workspace/r2/buckets/<bucket>`. It reads
-  the bucket's S3 key from OpenBao through the Wyrwood socket on every AWS CLI call. Nothing is written to disk, and
-  there is no `~/.aws/credentials`.
-- `request_checksum_calculation` and `response_checksum_validation` are `when_required`, because R2 does not accept
-  every checksum newer AWS CLI versions send by default.
+- `private_dot_aws/private_config.tmpl` renders `~/.aws/config` (mode 0600, in a 0700 `~/.aws`). It reads the Cloudflare account ID from OpenBao when chezmoi applies, so the account ID stays out of this public repository. The account ID is shared through a `[services r2]` section that sets the S3 endpoint, and each bucket gets a profile that uses it.
+- Each profile's `credential_process` is `~/.local/bin/aws-bao-credentials kv/workspace/r2/buckets/<bucket>`. It reads the bucket's S3 key from OpenBao through the Wyrwood socket on every AWS CLI call. Nothing is written to disk, and there is no `~/.aws/credentials`.
+- `request_checksum_calculation` and `response_checksum_validation` are `when_required`, because R2 does not accept every checksum newer AWS CLI versions send by default.
 
 chezmoi owns `~/.aws/config`; do not run `aws configure`, which would write to it.
 
-Each bucket has its own R2 token and its own OpenBao secret, so a binding can be given one bucket without the
-other. For example, a workspace can be allowed to publish assets but not read the archives.
+Each bucket has its own R2 token and its own OpenBao secret, so a binding can be given one bucket without the other. For example, a workspace can be allowed to publish assets but not read the archives.
 
 ## Setup
 
-Run these in order. Paths are namespace-relative, as in [vault.md](vault.md): pass `-namespace=wyrwood` on the
-OpenBao server.
+Run these in order. Paths are namespace-relative, as in [vault.md](vault.md): pass `-namespace=wyrwood` on the OpenBao server.
 
 ### 1. Cloudflare
 
-1. **Account ID.** In the Cloudflare dashboard, open **R2 Object Storage**. **Account Details** shows the
-   **Account ID**, and the S3 API endpoint is `https://<account-id>.r2.cloudflarestorage.com`.
+1. **Account ID.** In the Cloudflare dashboard, open **R2 Object Storage**. **Account Details** shows the **Account ID**, and the S3 API endpoint is `https://<account-id>.r2.cloudflarestorage.com`.
 2. **Buckets.**
    - `assets-wyrd-foo` is public. Under the bucket's **Settings → Custom Domains**, connect `assets.wyrd.foo`.
-   - `workspace-archives` is private. Create it, and leave **Public Development URL** disabled and add no custom
-     domain.
-3. **One API token per bucket.** In **R2 Object Storage → Manage API tokens**, choose **Create Account API token**
-   for each bucket:
+   - `workspace-archives` is private. Create it, and leave **Public Development URL** disabled and add no custom domain.
+3. **One API token per bucket.** In **R2 Object Storage → Manage API tokens**, choose **Create Account API token** for each bucket:
    - **Permissions**: **Object Read & Write**.
    - **Specify bucket(s)**: **Apply to specific buckets only**, with only that bucket.
    - Name it after the bucket, for example `workspace assets-wyrd-foo`.
@@ -51,8 +40,7 @@ OpenBao server.
 
 ### 2. OpenBao
 
-Use **Wyrwood → OpenBao UI** in the `wyrwood` namespace and the `kv` engine, or the CLI on the OpenBao server with a
-token that can write to `kv` in the `wyrwood` namespace.
+Use **Wyrwood → OpenBao UI** in the `wyrwood` namespace and the `kv` engine, or the CLI on the OpenBao server with a token that can write to `kv` in the `wyrwood` namespace.
 
 | Path                                  | Fields                                |
 | ------------------------------------- | ------------------------------------- |
@@ -75,8 +63,7 @@ bao kv get -namespace=wyrwood -field=access_key_id "kv/workspace/r2/buckets/$buc
 
 ### 3. Wyrwood
 
-`chezmoi apply` reads `kv/workspace/r2/account` to render `~/.aws/config`, and a read it is denied stops the whole
-apply. **Every workspace binding must select a policy with this grant before this config reaches it**:
+`chezmoi apply` reads `kv/workspace/r2/account` to render `~/.aws/config`, and a read it is denied stops the whole apply. **Every workspace binding must select a policy with this grant before this config reaches it**:
 
 ```hcl
 path "kv/data/workspace/r2/account" {
@@ -86,8 +73,7 @@ path "kv/data/workspace/r2/account" {
 
 Add it to a policy every workspace binding already selects, as for `kv/data/workspace/operators/*`.
 
-Grant bucket keys only to bindings that should use them. Create one policy per bucket in **Wyrwood → Policies** and
-choose **Save and validate**:
+Grant bucket keys only to bindings that should use them. Create one policy per bucket in **Wyrwood → Policies** and choose **Save and validate**:
 
 ```yaml
 name: r2-assets-wyrd-foo
@@ -105,9 +91,7 @@ openbao:
     path "kv/data/workspace/r2/buckets/workspace-archives" { capabilities = ["read"] }
 ```
 
-Then select them on each binding that needs them, alongside the policies it already has. Changing a binding's
-policies gives the agent a new token and revokes the old one. KV v2 ACL paths include `data/`; the `bao kv` paths do
-not. No list or write grants are needed.
+Then select them on each binding that needs them, alongside the policies it already has. Changing a binding's policies gives the agent a new token and revokes the old one. KV v2 ACL paths include `data/`; the `bao kv` paths do not. No list or write grants are needed.
 
 ### 4. Apply and check
 
@@ -129,8 +113,7 @@ aws --profile workspace-archives s3 cp ./run.tar.zst s3://workspace-archives/<pa
 aws --profile workspace-archives s3 cp s3://workspace-archives/<path>/run.tar.zst .
 ```
 
-`aws s3 cp` sets `Content-Type` from the file extension, which the custom domain serves. Everything in
-`assets-wyrd-foo` is public, so never upload secrets, logs with credentials, or private data there.
+`aws s3 cp` sets `Content-Type` from the file extension, which the custom domain serves. Everything in `assets-wyrd-foo` is public, so never upload secrets, logs with credentials, or private data there.
 
 ## Adding a bucket
 
@@ -141,13 +124,11 @@ aws --profile workspace-archives s3 cp s3://workspace-archives/<path>/run.tar.zs
 
 ## Rotating a key
 
-Create a new token for the bucket in Cloudflare and `bao kv put` it over the old one. The next AWS CLI call uses it,
-since nothing is cached. Then delete the old token in Cloudflare.
+Create a new token for the bucket in Cloudflare and `bao kv put` it over the old one. The next AWS CLI call uses it, since nothing is cached. Then delete the old token in Cloudflare.
 
 ## Troubleshooting
 
-- `aws-bao-credentials: Cannot read kv/workspace/r2/buckets/<bucket> through Wyrwood`: the binding has no policy
-  for that bucket, or the secret is missing. Fix the Wyrwood policy; do not log in or put a key in the container.
+- `aws-bao-credentials: Cannot read kv/workspace/r2/buckets/<bucket> through Wyrwood`: the binding has no policy for that bucket, or the secret is missing. Fix the Wyrwood policy; do not log in or put a key in the container.
 - `chezmoi apply` fails on `kv/workspace/r2/account`: the binding lacks the account grant from step 3.
 - `must contain nonempty access_key_id and secret_access_key strings`: the secret's fields are misnamed or empty.
 - `AccessDenied` from R2: the token is not scoped to that bucket, or lacks **Object Read & Write**.
