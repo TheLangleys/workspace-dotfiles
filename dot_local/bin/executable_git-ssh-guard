@@ -11,7 +11,7 @@ done
 if [ "$publishing" = false ]; then
   exec ssh "$@"
 fi
-if [ -n "$GIT_OPERATOR" ]; then
+if [ -n "${OPERATOR:-${GIT_OPERATOR:-}}" ]; then
   exec ssh "$@"   # unreachable in practice: the shim overrides core.sshCommand with -c
 fi
 ops=$(ls "$HOME/.config/git/operators" 2>/dev/null | tr '\n' ' ')

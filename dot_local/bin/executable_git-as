@@ -15,5 +15,5 @@ esac
 
 [ -r "$HOME/.config/git/operators/$handle" ] || { echo "git-as: unknown operator '$handle'" >&2; exit 2; }
 
-GIT_OPERATOR=$handle; export GIT_OPERATOR
+export OPERATOR=$handle
 exec "$HOME/.local/bin/git" "$@"

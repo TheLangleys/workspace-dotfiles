@@ -2,8 +2,8 @@
 # git shim: first on PATH, in front of the real git. It is the one place that decides whose
 # identity a git command runs under.
 #
-#   1. GIT_OPERATOR set: an explicit identity. `git <handle>` (git-as) sets it to a handle;
-#      Dagu's base config sets it to `automation`. Inside a T3 thread it must match the thread's
+#   1. OPERATOR set: an explicit identity. `git <handle>` (git-as) sets it to a handle;
+#      set it to `automation` to use the organisation's App. Inside a T3 thread it must match the
 #      registered operator, and `automation` is refused.
 #   2. T3CODE_THREAD_ID set and registered with `git operator set`: that operator.
 #   3. No operator: commit creation and pushes stop, in terminals as well as T3 threads.
@@ -333,28 +333,30 @@ ask_message() {
   echo "     Known operators: $(known_operators)" >&2
 }
 
-operator=""
-if [ -n "${GIT_OPERATOR:-}" ]; then
-  if [ "$GIT_OPERATOR" = automation ]; then
-    if [ -n "${T3CODE_THREAD_ID:-}" ]; then
-      echo "git: GIT_OPERATOR=automation is refused inside a T3 thread; agent threads commit as a person." >&2
-      exit 1
-    fi
-    # git-automation exports the bot's identity and runs `git` again. Put the real git first on
-    # its PATH, so that `git` is not this shim, which would refuse commits and pushes for want of
-    # an operator, or loop if GIT_OPERATOR were kept.
-    unset GIT_OPERATOR
-    PATH="$(dirname -- "$real_git"):$PATH" exec git-automation "$@"
+# Accept the previous name while launchers switch. Pass only OPERATOR to nested Git calls.
+requested_operator=${OPERATOR:-${GIT_OPERATOR:-}}
+unset GIT_OPERATOR
+if [ "$requested_operator" = automation ]; then
+  if [ -n "${T3CODE_THREAD_ID:-}" ]; then
+    echo "git: OPERATOR=automation is refused inside a T3 thread; agent threads commit as a person." >&2
+    exit 1
   fi
+  # git-automation sets the bot identity and invokes Git again. Send it directly to real Git.
+  unset OPERATOR
+  PATH="$(dirname -- "$real_git"):$PATH" exec git-automation "$@"
+fi
+
+operator=""
+if [ -n "$requested_operator" ]; then
   if [ -n "${T3CODE_THREAD_ID:-}" ]; then
     if [ -z "$registered" ]; then ask_message; exit 1; fi
-    if [ "$registered" != "$GIT_OPERATOR" ]; then
-      echo "git: this thread is registered to '$registered', not '$GIT_OPERATOR'." >&2
+    if [ "$registered" != "$requested_operator" ]; then
+      echo "git: this thread is registered to '$registered', not '$requested_operator'." >&2
       echo "     Use plain git, or if the thread changed hands: git operator set --replace <handle>" >&2
       exit 1
     fi
   fi
-  operator=$GIT_OPERATOR
+  operator=$requested_operator
 elif [ -n "$registered" ]; then
   operator=$registered
 elif needs_identity; then
@@ -384,7 +386,7 @@ owner=$(printf '%s' "$remote" | sed -nE 's#^(git@github\.com:|ssh://git@github\.
 owner_var=OP_EMAIL_$(printf '%s' "$owner" | tr 'a-z-' 'A-Z_')
 email=${!owner_var:-$OP_EMAIL_DEFAULT}
 
-export GIT_OPERATOR=$operator  # read by git-ssh-guard and by nested git calls (hooks)
+export OPERATOR=$operator  # read by git-ssh-guard and by nested Git calls (hooks)
 # A stale environment must not replace the selected committer or SSH key. Git preserves the
 # original author for cherry-picks/rebases, and an explicit --author still works.
 export GIT_COMMITTER_NAME="$OP_NAME" GIT_COMMITTER_EMAIL="$email"
