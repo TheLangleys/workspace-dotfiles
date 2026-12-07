@@ -169,6 +169,12 @@ tools:
       brew:
         formula: ryl
 
+  - name: sculta
+    description: headless 3D polyhedral modeling engine built for AI agents
+    install:
+      npm:
+        package: sculta-3d
+
   - name: seek
     description: web search, research & scraping
     install:
