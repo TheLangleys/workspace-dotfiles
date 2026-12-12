@@ -1,45 +1,305 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /*
-  T3 Code writes ~/.t3/userdata/settings.json itself: favorites changed in the app, provider
-  auth and model preferences. chezmoi does not own the file. It sets only the keys below, and
+  T3 Code writes ~/.t3/userdata/settings.json itself: auth state, project overrides, and
+  other local preferences. chezmoi does not own the file. It sets only the keys below, and
   only when one is missing or differs; otherwise the file passes through unchanged, byte for byte.
 
-  favorites is the workspace list, in this order, and is replaced as a whole.
+  favorites, providerModelPreferences, snoozePresets, defaultModelSelection and
+  fallbackModelSelection are replaced as a whole.
   Each providerInstances entry sets only driver, displayName and enabled, so other instances
-  and any extra keys T3 stores on an instance stay.
+  and any extra keys T3 stores on an instance stay. A retired legacy providerInstances.grok
+  entry (driver "grok") is removed during the merge.
 */ -}}
-{{- $favorites := list
-  (dict "provider" "codex" "model" "gpt-6-luna")
-  (dict "provider" "claudeAgent" "model" "claude-opus-5-5")
-  (dict "provider" "grok" "model" "grok-4.7")
-  (dict "provider" "opencode" "model" "opencode-go/glm-5.3-flash")
-  (dict "provider" "claudeAgent" "model" "claude-fable-5-2")
-  (dict "provider" "codex" "model" "gpt-6.1-terra")
-  (dict "provider" "codex" "model" "gpt-6.2-sol")
-  (dict "provider" "codex" "model" "gpt-6.2-astra")
-  (dict "provider" "antigravity" "model" "gemini-4-neon")
--}}
-{{- $scalars := dict
-  "favorites" $favorites
-  "projectSettingsFolded" true
-  "compactIdleThreads" true
-  "idleCompaction" "beforeCacheExpires"
-  "linkedEnvironmentsEnabled" true
-  "addProjectBaseDirectory" "/workspace"
--}}
-{{- $instances := dict
-  "antigravity" (dict "driver" "antigravity" "displayName" "Antigravity" "enabled" true)
-  "grok" (dict "driver" "grok" "displayName" "Grok" "enabled" true)
--}}
+{{- $managed := `
+{
+  "favorites": [
+    {
+      "provider": "codex",
+      "model": "gpt-6-luna"
+    },
+    {
+      "provider": "claudeAgent",
+      "model": "claude-opus-5-5"
+    },
+    {
+      "provider": "cursor",
+      "model": "grok-4.7"
+    },
+    {
+      "provider": "opencode",
+      "model": "opencode-go/glm-5.3-flash"
+    },
+    {
+      "provider": "claudeAgent",
+      "model": "claude-fable-5-2"
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.1-terra"
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.2-sol"
+    },
+    {
+      "provider": "antigravity",
+      "model": "gemini-4-neon"
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6.3-astra"
+    }
+  ],
+  "providerModelPreferences": {
+    "claudeAgent": {
+      "hiddenModels": [
+        "claude-opus-4-5",
+        "claude-opus-4-6",
+        "claude-opus-4-7",
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5",
+        "claude-sonnet-5",
+        "claude-opus-4-8",
+        "claude-opus-5",
+        "claude-fable-5",
+        "claude-fable-5-1"
+      ],
+      "modelOrder": []
+    },
+    "codex": {
+      "hiddenModels": [
+        "gpt-5.3-codex-spark",
+        "gpt-5.4",
+        "gpt-5.3-codex",
+        "gpt-5.2",
+        "gpt-5.4-mini",
+        "gpt-6-sol",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna",
+        "gpt-6.2-astra",
+        "gpt-6-astra",
+        "gpt-5.5",
+        "gpt-6.1-sol"
+      ],
+      "modelOrder": []
+    },
+    "cursor": {
+      "hiddenModels": [
+        "default",
+        "grok-4.6",
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-opus-4-8",
+        "gpt-5.6-sol",
+        "gpt-5.5",
+        "claude-fable-5-1",
+        "claude-fable-5",
+        "grok-4.5",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "muse-spark-1.3",
+        "gpt-5.6-terra",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5",
+        "claude-sonnet-4-6",
+        "gpt-5.3-codex",
+        "claude-opus-4-7",
+        "gpt-5.4",
+        "claude-opus-4-6",
+        "claude-opus-4-5",
+        "gpt-5.2",
+        "gpt-5.6-luna",
+        "gemini-3.6-flash",
+        "gemini-3.1-pro",
+        "gpt-5.4-mini",
+        "gpt-5.4-nano",
+        "claude-haiku-5-5",
+        "claude-haiku-4-5",
+        "claude-sonnet-4-5",
+        "gpt-5.1",
+        "gemini-3-flash",
+        "gemini-3.5-flash",
+        "claude-sonnet-4",
+        "gpt-5-mini",
+        "gemini-2.5-flash",
+        "kimi-k3",
+        "kimi-k2.7-code",
+        "glm-5.2",
+        "glm-5p3",
+        "glm-5p3-flash",
+        "gpt-6.2-sol",
+        "gpt-6.1-sol",
+        "gpt-6-sol",
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-argon",
+        "claude-fable-5-2",
+        "gpt-6.2-astra",
+        "gpt-6-astra",
+        "gpt-6.1-terra",
+        "muse-wonder-1.0",
+        "gpt-6-luna",
+        "deepseek-v41-flash-1017",
+        "gpt-6.3-astra",
+        "muse-ember-1.1"
+      ],
+      "modelOrder": []
+    },
+    "opencode": {
+      "hiddenModels": [
+        "opencode/big-pickle",
+        "opencode-go/claude-haiku-5-5",
+        "opencode-go/deepseek-v4-flash",
+        "opencode-go/deepseek-v4-flash-vision-exp",
+        "opencode-go/deepseek-v4-pro",
+        "opencode/exo-free",
+        "opencode/fledge-alpha-free",
+        "opencode-go/glm-5.2",
+        "opencode-go/glm-5.3",
+        "opencode-go/gpt-5.6-luna",
+        "opencode-go/gpt-6-luna",
+        "opencode-go/grok-4.6",
+        "opencode-go/grok-4.7",
+        "opencode-go/hy3",
+        "opencode-go/hy4-preview",
+        "opencode-go/kimi-k2.7-code",
+        "opencode-go/kimi-k3",
+        "opencode/ling-3.0-flash-fin-free",
+        "opencode/ling-3.1-flash-free",
+        "opencode-go/longcat-2.5-preview-free",
+        "opencode/longcat-2.5-preview-free",
+        "opencode-go/longcat-2.0",
+        "opencode-go/mimo-v2.5",
+        "opencode-go/mimo-v2.5-pro",
+        "opencode-go/mimo-v2.6-flash",
+        "opencode/mimo-v2.6-flash-free",
+        "opencode-go/mimo-v2.6-pro",
+        "opencode-go/minimax-m2.7",
+        "opencode-go/minimax-m3",
+        "meta/muse-spark-1.1",
+        "meta/muse-spark-1.2",
+        "meta/muse-spark-1.2-contributor",
+        "opencode-go/muse-spark-1.2-contributor",
+        "opencode-go/muse-spark-1.3-contributor",
+        "opencode/muse-spark-1.3-contributor-free",
+        "opencode/nemotron-3-ultra-free",
+        "opencode/nemotron-3.5-lightning-free",
+        "opencode-go/qwen3.7-plus",
+        "opencode-go/qwen3.8-flash",
+        "opencode-go/qwen3.8-max",
+        "opencode-go/space-bunny",
+        "opencode/space-bunny-free"
+      ],
+      "modelOrder": []
+    },
+    "antigravity": {
+      "hiddenModels": [
+        "gemini-4-carbon",
+        "gemini-pro-orchestrator",
+        "gemini-pro-orchestrator-argon",
+        "claude-sonnet-5-5"
+      ],
+      "modelOrder": []
+    }
+  },
+  "defaultModelSelection": {
+    "instanceId": "codex",
+    "model": "gpt-6.2-sol",
+    "options": [
+      {
+        "id": "reasoningEffort",
+        "value": "medium"
+      },
+      {
+        "id": "serviceTier",
+        "value": "default"
+      }
+    ]
+  },
+  "fallbackModelSelection": {
+    "instanceId": "antigravity",
+    "model": "gemini-4-neon",
+    "options": [
+      {
+        "id": "thought_level",
+        "value": "medium"
+      }
+    ]
+  },
+  "defaultRuntimeMode": "full-access",
+  "continueThreadsAfterServerUpdate": true,
+  "promptSuggestionsEnabled": false,
+  "snoozePresets": [
+    {
+      "kind": "after",
+      "minutes": 60
+    },
+    {
+      "kind": "after",
+      "minutes": 180
+    },
+    {
+      "kind": "at",
+      "day": "today",
+      "time": "18:00"
+    },
+    {
+      "kind": "at",
+      "day": "tomorrow",
+      "time": "09:00"
+    },
+    {
+      "kind": "at",
+      "day": "monday",
+      "time": "09:00"
+    },
+    {
+      "kind": "after",
+      "minutes": 4320
+    }
+  ],
+  "projectSettingsFolded": true,
+  "compactIdleThreads": true,
+  "idleCompaction": "beforeCacheExpires",
+  "linkedEnvironmentsEnabled": true,
+  "workflowsEnabled": true,
+  "sidebarAutoSettleAfterDays": null,
+  "sidebarAutoSettleOnMerge": false,
+  "addProjectBaseDirectory": "/workspace"
+}
+` | fromJson -}}
+{{- $instances := `
+{
+  "antigravity": {
+    "driver": "antigravity",
+    "displayName": "Antigravity",
+    "enabled": true
+  },
+  "cursor": {
+    "driver": "cursor",
+    "displayName": "Grok Build",
+    "enabled": true
+  }
+}
+` | fromJson -}}
 {{- $config := dict -}}
 {{- if trim .chezmoi.stdin -}}
 {{-   $config = fromJson .chezmoi.stdin -}}
 {{- end -}}
 {{- $changed := false -}}
-{{- range $key, $value := $scalars -}}
-{{-   $current := dig $key "\x00unset" $config -}}
-{{-   if ne (toJson $current) (toJson $value) -}}
-{{-     $config = setValueAtPath $key $value $config -}}
+{{- range $key, $value := $managed -}}
+{{-   if or (not (hasKey $config $key)) (ne (toJson (index $config $key)) (toJson $value)) -}}
+{{-     $_ := set $config $key $value -}}
+{{-     $changed = true -}}
+{{-   end -}}
+{{- end -}}
+{{- $providerInstances := index $config "providerInstances" -}}
+{{- if and (kindIs "map" $providerInstances) (hasKey $providerInstances "grok") -}}
+{{-   $legacyGrok := index $providerInstances "grok" -}}
+{{-   if and (kindIs "map" $legacyGrok) (eq (dig "driver" "" $legacyGrok) "grok") -}}
+{{-     $_ := unset $providerInstances "grok" -}}
 {{-     $changed = true -}}
 {{-   end -}}
 {{- end -}}

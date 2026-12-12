@@ -8,6 +8,8 @@ The AWS CLI is configured for Cloudflare R2, one profile per bucket, with keys r
 
 Declare workspace tools in `.chezmoidata/tools.yml`. See [Tool manifest](docs/tools.md) for the schema and how to add a tool or installer.
 
+The approved agent model catalog lives in `models.yml`. See [Model catalog](docs/models.md) for how to fetch current Artificial Analysis numbers and recompute `pareto` when updating models.
+
 Deck, the Discord conversation CLI, is configured from `.chezmoidata/deck.yml`. See `docs/deck.md`.
 
 The `seek` CLI sends searches to the Seek server in `.chezmoidata/seek.yml`, with a client token read from OpenBao through the Wyrwood socket. See `docs/seek.md`.
@@ -46,7 +48,7 @@ Codex rewrites `~/.codex/config.toml` itself (hook trust, plugins, the model, `/
 
 Claude Code's `~/.claude.json` is also written by the client. `modify_private_dot_claude.json` sets only the required Xolotl MCP connection keys, preserving other settings and passing an unchanged file through byte for byte. It reads the URL from `/etc/workspace/config.yml`; the shared header helper is installed by workspace-ansible.
 
-T3 Code writes `~/.t3/userdata/settings.json` itself. `dot_t3/private_userdata/modify_private_settings.json` merges the workspace favorites, the idle and project-list preferences, and the Antigravity and Grok provider instances. The `private_userdata` source directory matches the owner-only permissions T3 Code sets on `~/.t3/userdata`. `favorites` is replaced as a whole. Each provider instance sets only `driver`, `displayName` and `enabled`, so other instances and any extra keys stay. Other settings, including `providerModelPreferences`, are preserved, and an unchanged file passes through byte for byte.
+T3 Code writes `~/.t3/userdata/settings.json` itself. `dot_t3/private_userdata/modify_private_settings.json` merges the workspace favorites, model preferences (`providerModelPreferences`), default and fallback model selections, runtime, snooze, workflow, sidebar, idle and project-list preferences, and the Antigravity and Grok Build (`cursor`) provider instances. The `private_userdata` source directory matches the owner-only permissions T3 Code sets on `~/.t3/userdata`. Top-level managed keys (including `favorites`, `providerModelPreferences`, `snoozePresets`, `defaultModelSelection` and `fallbackModelSelection`) are replaced as a whole, including explicit `null` values such as `sidebarAutoSettleAfterDays`. Each provider instance sets only `driver`, `displayName` and `enabled`, so other instances and any extra keys stay; any retired `providerInstances.grok` entry (`driver: "grok"`) is removed during the merge. Other settings, such as `projectSettingsOverrides` and `theme`, are preserved, and an unchanged file passes through byte for byte.
 
 ## Skills
 

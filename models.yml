@@ -2,14 +2,16 @@
 #
 # Efforts: the band between a model's lowest and highest. Most models are not
 # worth it at `low`, and do worse at `max` (or whatever their highest is).
+# `gpt-6.3-astra` also includes `low`.
 #
 # Each effort entry:
 #   pareto:      true when no cheaper entry here has an equal or higher score.
 #   complexity:  the task complexities it executes.
 #   risk:        the task risks it reviews.
 #   usd-cost-per-task, intelligence-index, time-per-task-min: Artificial
-#                Analysis Intelligence Index v5.0.1 results for each effort.
-#                A model page may group results for multiple efforts.
+#                Analysis Intelligence Index v5.0.2 results for each effort.
+#                See docs/models.md for how to fetch current numbers and
+#                recompute `pareto`.
 #
 # Dispatch is a lookup, not a judgment: from the entries that list the task's
 # `complexity` (or, for a review, its `risk`), take the cheapest. For a review,
@@ -27,36 +29,41 @@
       pareto: false
       usd-cost-per-task: 14.83
       intelligence-index: 62
-      time-per-task-min: 27.5
+      time-per-task-min: 25.0
     - effort: high
       pareto: false
       usd-cost-per-task: 9.08
       intelligence-index: 62
-      time-per-task-min: 16.7
+      time-per-task-min: 15.3
     - effort: medium
       pareto: false
       usd-cost-per-task: 3.80
       intelligence-index: 56
-      time-per-task-min: 8.0
-- model: gpt-6.2-astra
+      time-per-task-min: 6.7
+- model: gpt-6.3-astra
   provider: codex
   description: Good second opinion for difficult decisions/design work.
   efforts:
     - effort: xhigh
       pareto: true
-      usd-cost-per-task: 2.52
+      usd-cost-per-task: 2.74
       intelligence-index: 62
-      time-per-task-min: 8.1
+      time-per-task-min: 5.6
     - effort: high
       pareto: true
-      usd-cost-per-task: 2.07
-      intelligence-index: 60
-      time-per-task-min: 6.7
+      usd-cost-per-task: 1.95
+      intelligence-index: 61
+      time-per-task-min: 4.1
     - effort: medium
       pareto: true
-      usd-cost-per-task: 1.62
+      usd-cost-per-task: 1.01
       intelligence-index: 57
-      time-per-task-min: 5.1
+      time-per-task-min: 2.2
+    - effort: low
+      pareto: false
+      usd-cost-per-task: 0.39
+      intelligence-index: 43
+      time-per-task-min: 1.0
 - model: opus-5.5
   provider: claude
   description: |
@@ -68,19 +75,19 @@
       complexity: [high]
       risk: [high]
       usd-cost-per-task: 6.05
-      intelligence-index: 57
-      time-per-task-min: 16.0
+      intelligence-index: 58
+      time-per-task-min: 15.4
     - effort: high
       pareto: false
       risk: [normal]
       usd-cost-per-task: 3.46
       intelligence-index: 52
-      time-per-task-min: 9.5
+      time-per-task-min: 9.2
     - effort: medium
       pareto: false
       usd-cost-per-task: 2.45
       intelligence-index: 48
-      time-per-task-min: 7.1
+      time-per-task-min: 6.8
 - model: sonnet-5.5
   provider: claude
   description: |
@@ -90,18 +97,18 @@
       pareto: false
       usd-cost-per-task: 4.09
       intelligence-index: 50
-      time-per-task-min: 14.6
+      time-per-task-min: 14.5
     - effort: high
       pareto: false
       risk: [low]
       usd-cost-per-task: 1.64
-      intelligence-index: 42
-      time-per-task-min: 6.8
+      intelligence-index: 41
+      time-per-task-min: 7.0
     - effort: medium
       pareto: false
       usd-cost-per-task: 0.78
       intelligence-index: 31
-      time-per-task-min: 4.0
+      time-per-task-min: 3.7
 - model: gpt-6.2-sol
   provider: codex
   description: |
@@ -115,19 +122,19 @@
       risk: [high]
       usd-cost-per-task: 0.65
       intelligence-index: 56
-      time-per-task-min: 6.2
+      time-per-task-min: 7.2
     - effort: high
       pareto: true
       complexity: [normal]
       risk: [normal]
       usd-cost-per-task: 0.56
       intelligence-index: 55
-      time-per-task-min: 5.3
+      time-per-task-min: 6.2
     - effort: medium
       pareto: true
       usd-cost-per-task: 0.41
-      intelligence-index: 53
-      time-per-task-min: 3.6
+      intelligence-index: 52
+      time-per-task-min: 4.0
 - model: gpt-6.1-terra
   provider: codex
   description: |
@@ -138,19 +145,19 @@
       pareto: true
       usd-cost-per-task: 0.40
       intelligence-index: 45
-      time-per-task-min: 6.6
+      time-per-task-min: 7.1
     - effort: high
       pareto: true
       risk: [low]
       usd-cost-per-task: 0.26
-      intelligence-index: 42
-      time-per-task-min: 4.3
+      intelligence-index: 43
+      time-per-task-min: 4.5
     - effort: medium
       pareto: true
       complexity: [low]
       usd-cost-per-task: 0.17
       intelligence-index: 38
-      time-per-task-min: 2.9
+      time-per-task-min: 3.1
 - model: grok-4.7
   provider: grok
   description: |
@@ -159,9 +166,9 @@
   efforts:
     - effort: high
       pareto: false
-      usd-cost-per-task: 6.18
+      usd-cost-per-task: 9.39
       intelligence-index: 35
-      time-per-task-min: 21.9
+      time-per-task-min: 16.2
 
 # Per-effort benchmarks are grouped at https://artificialanalysis.ai/models/gemini-4-neon.
 - model: gemini-4-neon
@@ -173,9 +180,9 @@
       pareto: false
       usd-cost-per-task: 3.74
       intelligence-index: 60
-      time-per-task-min: 14.7
+      time-per-task-min: 12.5
     - effort: medium
       pareto: false
       usd-cost-per-task: 1.90
       intelligence-index: 55
-      time-per-task-min: 8.6
+      time-per-task-min: 6.8
