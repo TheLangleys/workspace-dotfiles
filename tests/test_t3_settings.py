@@ -19,7 +19,6 @@ TEMPLATE = REPO / "dot_t3/private_userdata/modify_private_settings.json"
 FAVORITES = [
     {"provider": "codex", "model": "gpt-6-luna"},
     {"provider": "claudeAgent", "model": "claude-opus-5-5"},
-    {"provider": "cursor", "model": "grok-4.7"},
     {"provider": "opencode", "model": "opencode-go/glm-5.3-flash"},
     {"provider": "claudeAgent", "model": "claude-fable-5-2"},
     {"provider": "codex", "model": "gpt-6.1-terra"},
@@ -58,69 +57,6 @@ PROVIDER_MODEL_PREFERENCES = {
             "gpt-6-astra",
             "gpt-5.5",
             "gpt-6.1-sol"
-        ],
-        "modelOrder": []
-    },
-    "cursor": {
-        "hiddenModels": [
-            "default",
-            "grok-4.6",
-            "claude-opus-5-5",
-            "claude-opus-5",
-            "claude-opus-4-8",
-            "gpt-5.6-sol",
-            "gpt-5.5",
-            "claude-fable-5-1",
-            "claude-fable-5",
-            "grok-4.5",
-            "gemini-3.8-flash",
-            "gemini-3.7-flash",
-            "muse-spark-1.3",
-            "gpt-5.6-terra",
-            "claude-sonnet-5-5",
-            "claude-sonnet-5",
-            "claude-sonnet-4-6",
-            "gpt-5.3-codex",
-            "claude-opus-4-7",
-            "gpt-5.4",
-            "claude-opus-4-6",
-            "claude-opus-4-5",
-            "gpt-5.2",
-            "gpt-5.6-luna",
-            "gemini-3.6-flash",
-            "gemini-3.1-pro",
-            "gpt-5.4-mini",
-            "gpt-5.4-nano",
-            "claude-haiku-5-5",
-            "claude-haiku-4-5",
-            "claude-sonnet-4-5",
-            "gpt-5.1",
-            "gemini-3-flash",
-            "gemini-3.5-flash",
-            "claude-sonnet-4",
-            "gpt-5-mini",
-            "gemini-2.5-flash",
-            "kimi-k3",
-            "kimi-k2.7-code",
-            "glm-5.2",
-            "glm-5p3",
-            "glm-5p3-flash",
-            "gpt-6.2-sol",
-            "gpt-6.1-sol",
-            "gpt-6-sol",
-            "gemini-4-neon",
-            "gemini-4-carbon",
-            "gemini-4-hydrogen",
-            "gemini-4-argon",
-            "claude-fable-5-2",
-            "gpt-6.2-astra",
-            "gpt-6-astra",
-            "gpt-6.1-terra",
-            "muse-wonder-1.0",
-            "gpt-6-luna",
-            "deepseek-v41-flash-1017",
-            "gpt-6.3-astra",
-            "muse-ember-1.1"
         ],
         "modelOrder": []
     },
@@ -222,9 +158,9 @@ MANAGED = {
     "sidebarAutoSettleOnMerge": False,
     "addProjectBaseDirectory": "/workspace",
 }
+DISABLED_CURSOR = {"driver": "cursor", "enabled": False}
 INSTANCES = {
     "antigravity": {"driver": "antigravity", "displayName": "Antigravity", "enabled": True},
-    "cursor": {"driver": "cursor", "displayName": "Grok Build", "enabled": True},
 }
 
 
@@ -252,9 +188,7 @@ class SettingsTemplateTests(unittest.TestCase):
         data = json.loads(self.render(""))
         self.assert_owned(data)
         self.assertEqual(set(data), {"providerInstances", *MANAGED})
-        self.assertEqual(set(data["providerInstances"]), set(INSTANCES))
-        for entry in data["providerInstances"].values():
-            self.assertEqual(set(entry), {"driver", "displayName", "enabled"})
+        self.assertEqual(data["providerInstances"], {**INSTANCES, "cursor": DISABLED_CURSOR})
 
     def test_keeps_other_settings_instances_and_instance_keys(self):
         existing = {
@@ -278,7 +212,7 @@ class SettingsTemplateTests(unittest.TestCase):
         self.assertEqual(data["theme"], "system")
         self.assertEqual(data["providerInstances"]["codex"], existing["providerInstances"]["codex"])
         self.assertEqual(data["providerInstances"]["antigravity"]["account"], "kept")
-        self.assertEqual(data["providerInstances"]["cursor"]["usageAccess"], "allowed")
+        self.assertEqual(data["providerInstances"]["cursor"], existing["providerInstances"]["cursor"])
         again = self.render(rendered)
         self.assertEqual(again, rendered)
 
@@ -288,7 +222,7 @@ class SettingsTemplateTests(unittest.TestCase):
             "note": "leave my spacing",
             "providerInstances": {
                 "antigravity": {"displayName": "Antigravity", "driver": "antigravity", "enabled": True, "extra": 1},
-                "cursor": {"driver": "cursor", "displayName": "Grok Build", "enabled": True, "usageAccess": "allowed"},
+                "cursor": DISABLED_CURSOR,
             },
         }
         # Custom 4-space indentation proves the template returned stdin untouched.
@@ -319,11 +253,12 @@ class SettingsTemplateTests(unittest.TestCase):
             self.assertIn("sidebarAutoSettleAfterDays", data)
             self.assertIsNone(data["sidebarAutoSettleAfterDays"])
 
-    def test_upgrade_from_legacy_grok_removes_retired_instance(self):
+    def test_upgrade_retires_grok_and_disables_grok_build(self):
         previous = {
             "favorites": [
                 {"provider": "codex", "model": "gpt-6-luna"},
                 {"provider": "grok", "model": "grok-4.7"},
+                {"provider": "cursor", "model": "grok-4.7"},
                 {"provider": "codex", "model": "gpt-6.2-astra"},
             ],
             "projectSettingsFolded": True,
@@ -334,6 +269,7 @@ class SettingsTemplateTests(unittest.TestCase):
             "providerInstances": {
                 "antigravity": {"driver": "antigravity", "displayName": "Antigravity", "enabled": True, "usageAccess": "allowed"},
                 "grok": {"driver": "grok", "displayName": "Grok", "enabled": True},
+                "cursor": {"driver": "cursor", "displayName": "Grok Build", "enabled": True, "usageAccess": "allowed"},
                 "codex": {"driver": "codex", "usageAccess": "allowed"},
             },
             "theme": "system",
@@ -342,6 +278,7 @@ class SettingsTemplateTests(unittest.TestCase):
         data = json.loads(rendered)
         self.assert_owned(data)
         self.assertNotIn("grok", data["providerInstances"])
+        self.assertEqual(data["providerInstances"]["cursor"], DISABLED_CURSOR)
         self.assertEqual(data["providerInstances"]["codex"], previous["providerInstances"]["codex"])
         self.assertEqual(data["providerInstances"]["antigravity"]["usageAccess"], "allowed")
         self.assertEqual(data["theme"], "system")
@@ -389,7 +326,7 @@ class SettingsApplyTests(unittest.TestCase):
         self.assertTrue(data["workflowsEnabled"])
         self.assertIsNone(data["sidebarAutoSettleAfterDays"])
         self.assertFalse(data["sidebarAutoSettleOnMerge"])
-        self.assertEqual(data["providerInstances"]["cursor"], INSTANCES["cursor"])
+        self.assertEqual(data["providerInstances"], {**INSTANCES, "cursor": DISABLED_CURSOR})
         self.assertEqual(stat.S_IMODE(self.settings.parent.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(self.settings.stat().st_mode), 0o600)
         self.apply()
