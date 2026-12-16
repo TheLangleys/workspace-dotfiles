@@ -109,6 +109,12 @@ tools:
       brew:
         formula: antopolskiy/tap/kanban-md
 
+  - name: kynes
+    description: verify the token an operator signed for an agent, and delegate part of its authority to another thread or workflow
+    install:
+      brew:
+        formula: wyrd-company/tools/kynes
+
   - name: lefthook
     description: Git hooks manager
     install:
