@@ -86,7 +86,7 @@ Important skills:
 ## Workspace tools
 
 - Run `workspace-tools` for the workspace's tool list and descriptions.
-- Run `session-quota` when usage is climbing or when the model selection rules leave a choice of provider, so you can pace work around weekly limits.
+- Run `session-quota` when usage is climbing or when the model selection rules leave a choice of provider, so you can pace work around weekly limits. Fable usage runs against Claude session usage, it is not independent.
 
 - Git: commits and pushes belong to the human operator you are working for, made with their key from the forwarded ssh-agent; `gh` actions (PRs, issues, comments) are your GitHub App's.
     - Commit creation (including merge, rebase, cherry-pick, revert, stash and notes) and pushes require an operator. Other operations, including fetch, clone, tags and branch management, do not.
