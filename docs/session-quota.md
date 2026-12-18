@@ -1,0 +1,9 @@
+# Weekly session quotas
+
+Run `session-quota` before choosing a provider for substantial work or when usage is climbing. It reports each weekly pool's used percentage, UTC reset and check times, and whether usage is ahead of, on, or behind pace. If a pool is ahead of pace, consider slowing down or choosing a provider with more headroom.
+
+Pace is based on the provider's check time. The window starts at the reported reset time minus its reported duration. Elapsed percentage is 100 times the time between that start and the check, divided by the duration. Usage more than 5 percentage points above elapsed is ahead of pace, and more than 5 points below is behind. The interval in between is on pace. Pace is unknown when timing is missing or inconsistent, the reading is more than an hour old, or the reported reset has passed.
+
+Codex and Claude pools come from CLIProxyAPI usage limit sources configured in the local T3 Code server. Antigravity pools come from the server's `antigravity` provider instance. CLIProxyAPI sources and accounts are listed separately in the order T3 reports them. They are never summed, and the command cannot tell which account will serve a particular request. The command exits 1 if it cannot report any weekly quota readings.
+
+Chezmoi installs the command in `~/.local/bin`. On apply it checks for a usable file-backed `t3c` pairing to the local server. If needed, it pairs using a renewable session with `orchestration:read` scope. The command also attempts pairing on use, including when T3 starts after dotfile apply. It connects to loopback on port 3773 by default and uses `T3CODE_PORT` when set. Automatic pairing needs the `t3` command under the user who owns the local T3 data directory. The local server must already be configured to report each provider's quota.

@@ -4,6 +4,8 @@ Add, update or remove workspace tools in [`.chezmoidata/tools.yml`](../.chezmoid
 
 Run `workspace-tools` to list the declared tools and their descriptions in alphabetical order. Chezmoi generates the command in `~/.local/bin` from the same manifest.
 
+See [Weekly session quotas](session-quota.md) for `session-quota` and its local T3 Code pairing.
+
 ## Add a tool
 
 1. Give the tool a unique `name` and a one-line `description`. Use the command name if it differs from the package name.

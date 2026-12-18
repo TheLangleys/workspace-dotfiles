@@ -255,6 +255,14 @@ tools:
       npm:
         package: "@wyrd-company/t3code-cli"
 
+  - name: session-quota
+    description: show weekly Codex, Claude and Antigravity quota usage and pace
+    files:
+      - .local/bin/session-quota
+    install:
+      npm:
+        package: "@wyrd-company/t3code-lib@0.11.0"
+
   - name: boat
     description: gives you sandboxes. A sandbox is a full Linux virtual machine with its own disk. You stop it to stop paying. You can resume it with the same disk for at least 14 days.
     files:
