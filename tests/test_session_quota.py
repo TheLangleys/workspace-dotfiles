@@ -79,8 +79,8 @@ export const T3Client = {
         async providerStatus(id) {
           if (id !== "antigravity" || process.env.QUOTA_OUTAGE) throw Error("private-provider-key");
           return [{ usageLimits: limits([
-            weekly("Gemini Models", 100),
-            { kind: "weekly", label: "Claude and GPT models", usedPercent: 0, windowDurationMins: 10_080 },
+            weekly("Gemini Models\\u001b", 100),
+            { kind: "weekly", label: "Claude and GPT models", usedPercent: 100, windowDurationMins: 10_080 },
           ]) }];
         },
       },
@@ -103,9 +103,10 @@ export const T3Client = {
         self.assertRegex(result.stdout, r"Past reset .*pace unknown \(stale reading\)")
         self.assertRegex(result.stdout, r"Unknown duration .*pace unknown \(missing or inconsistent")
         self.assertRegex(result.stdout, r"Future start .*pace unknown \(missing or inconsistent")
-        self.assertRegex(result.stdout, r"Antigravity / Gemini Models .*ahead of pace \(limit reached\)")
-        self.assertRegex(result.stdout, r"Antigravity / Claude and GPT models .*resets unknown.*pace unknown")
+        self.assertRegex(result.stdout, r"Antigravity / Gemini Models .*100\.0% used \(limit reached\).*ahead of pace")
+        self.assertRegex(result.stdout, r"Antigravity / Claude and GPT models .*100\.0% used \(limit reached\).*resets unknown.*pace unknown")
         self.assertIn("source 2 — unavailable (source read failed)", result.stdout)
+        self.assertNotIn("\x1b", result.stdout)
         self.assertNotIn("5-hour", result.stdout)
         self.assertNotIn("private", result.stdout + result.stderr)
 

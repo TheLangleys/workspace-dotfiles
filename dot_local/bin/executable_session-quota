@@ -34,7 +34,7 @@ async function connect({ ProfileManager, T3Client }, port) {
   const existing = await profiles.list();
   const name = `session-quota-local-${port}`;
   const baseUrl = `http://127.0.0.1:${port}`;
-  const options = { openTimeoutMs: timeout, renewPairingSessions: true };
+  const options = { openTimeoutMs: timeout };
 
   function isLocal(profile) {
     const url = new URL(profile.url);
@@ -44,7 +44,9 @@ async function connect({ ProfileManager, T3Client }, port) {
   }
 
   async function useProfile(profileName) {
-    const client = T3Client.create({ ...await profiles.resolveProfile(profileName), ...options });
+    const client = T3Client.create({
+      ...await profiles.resolveProfile(profileName), ...options, renewPairingSessions: profileName === name,
+    });
     let usable = false;
     try {
       const state = await client.auth.sessionState(AbortSignal.timeout(timeout));
@@ -77,6 +79,7 @@ async function connect({ ProfileManager, T3Client }, port) {
   }
 
   try {
+    run("t3c", ["--version"]);
     const { credential } = JSON.parse(run("t3", [
       "auth", "pairing", "create", "--scope", scope, "--ttl", "5m", "--label", name, "--json",
     ]));
@@ -118,7 +121,9 @@ function describeWindow(window, limits, now) {
   const used = window.usedPercent;
   const pct = (number) => `${number.toFixed(1)}%`;
   const showDate = (time) => Number.isFinite(time) ? new Date(time).toISOString() : "unknown";
-  const details = `${window.label.replace(/[\r\n]/g, " ")} — ${pct(used)} used, resets ${showDate(reset)}, checked ${showDate(checked)}`;
+  const label = window.label.replace(/\p{Cc}/gu, " ").trim();
+  const reached = used >= 100 ? " (limit reached)" : "";
+  const details = `${label} — ${pct(used)} used${reached}, resets ${showDate(reset)}, checked ${showDate(checked)}`;
 
   if (!Number.isFinite(checked) || checked > now) return `${details} — pace unknown (invalid check time)`;
   if (now - checked > maxAge || reset <= now) return `${details} — pace unknown (stale reading)`;
@@ -129,7 +134,7 @@ function describeWindow(window, limits, now) {
   const elapsed = 100 * (checked - start) / duration;
   const delta = used - elapsed;
   const pace = delta > tolerance ? "ahead of pace" : delta < -tolerance ? "behind pace" : "on pace";
-  return `${details} — ${pct(elapsed)} elapsed, ${pace}${used >= 100 ? " (limit reached)" : ""}`;
+  return `${details} — ${pct(elapsed)} elapsed, ${pace}`;
 }
 
 function printLimits(label, limits, now) {
