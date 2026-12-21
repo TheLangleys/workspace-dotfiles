@@ -18,7 +18,8 @@ TEMPLATE = REPO / "dot_t3/private_userdata/modify_private_settings.json"
 
 FAVORITES = [
     {"provider": "codex", "model": "gpt-6-luna"},
-    {"provider": "claudeAgent", "model": "claude-opus-5-5"},
+    {"provider": "claudeAgent", "model": "claude-opus-5-6"},
+    {"provider": "claudeAgent", "model": "claude-sonnet-5-6"},
     {"provider": "opencode", "model": "opencode-go/glm-5.3-flash"},
     {"provider": "claudeAgent", "model": "claude-fable-5-2"},
     {"provider": "codex", "model": "gpt-6.1-terra"},
@@ -234,6 +235,8 @@ class SettingsTemplateTests(unittest.TestCase):
             "favorites": [
                 {"provider": "codex", "model": "not-ours"},
                 {"provider": "grok", "model": "grok-4.7"},
+                {"provider": "claudeAgent", "model": "claude-opus-5-5"},
+                {"provider": "claudeAgent", "model": "claude-sonnet-5-5"},
             ],
             "providerModelPreferences": {
                 "grok": {"hiddenModels": ["grok-4.5"], "modelOrder": []},
