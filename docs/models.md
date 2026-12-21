@@ -16,7 +16,7 @@ Each model's numbers come from its Artificial Analysis release page at `https://
 | `usd-cost-per-task` | **Cost per Task** (weighted average USD per Intelligence Index task) | Two decimals shown on the chart without `$`, for example `2.74` |
 | `time-per-task-min` | **Time per Task** (inference minutes per Intelligence Index task) | One decimal shown on the chart, for example `5.6` |
 
-Each chart bar's label ends with the effort in parentheses, such as `GPT-6.3 Astra (high)`.
+Each chart bar's label ends with the effort in parentheses, such as `GPT-6.3 Astra (high)`. Record `null` when Artificial Analysis publishes no Time per Task value for an effort.
 
 ### Catalog slug mapping
 
@@ -24,8 +24,8 @@ Each chart bar's label ends with the effort in parentheses, such as `GPT-6.3 Ast
 | --- | --- | --- |
 | `fable-5.2` | `claude-fable-5-2` | `xhigh`, `high`, `medium` |
 | `gpt-6.3-astra` | `gpt-6-3-astra` | `xhigh`, `high`, `medium`, `low` |
-| `opus-5.5` | `claude-opus-5-5` | `xhigh`, `high`, `medium` |
-| `sonnet-5.5` | `claude-sonnet-5-5` | `xhigh`, `high`, `medium` |
+| `opus-5.6` | `claude-opus-5-6` | `xhigh`, `high`, `medium` |
+| `sonnet-5.6` | `claude-sonnet-5-6` | `xhigh`, `high`, `medium` |
 | `gpt-6.2-sol` | `gpt-6-2-sol` | `xhigh`, `high`, `medium` |
 | `gpt-6.1-terra` | `gpt-6-1-terra` | `xhigh`, `high`, `medium` |
 | `grok-4.7` | `grok-4-7` | `high` |
@@ -44,8 +44,8 @@ import json, re, urllib.request
 CATALOG = [
     ("fable-5.2", "claude-fable-5-2", ["xhigh", "high", "medium"]),
     ("gpt-6.3-astra", "gpt-6-3-astra", ["xhigh", "high", "medium", "low"]),
-    ("opus-5.5", "claude-opus-5-5", ["xhigh", "high", "medium"]),
-    ("sonnet-5.5", "claude-sonnet-5-5", ["xhigh", "high", "medium"]),
+    ("opus-5.6", "claude-opus-5-6", ["xhigh", "high", "medium"]),
+    ("sonnet-5.6", "claude-sonnet-5-6", ["xhigh", "high", "medium"]),
     ("gpt-6.2-sol", "gpt-6-2-sol", ["xhigh", "high", "medium"]),
     ("gpt-6.1-terra", "gpt-6-1-terra", ["xhigh", "high", "medium"]),
     ("grok-4.7", "grok-4-7", ["high"]),
@@ -101,7 +101,7 @@ for model, slug, efforts in CATALOG:
     for effort in efforts:
         d = metrics[effort]
         rows.append((model, effort, float(d["usd-cost-per-task"]), int(d["intelligence-index"])))
-        print(f"  {effort:6s}  usd={d['usd-cost-per-task']}  index={d['intelligence-index']}  time={d['time-per-task-min']}")
+        print(f"  {effort:6s}  usd={d['usd-cost-per-task']}  index={d['intelligence-index']}  time={d.get('time-per-task-min', 'null')}")
 
 print("\n# Pareto frontier")
 for model, effort, cost, score in sorted(rows, key=lambda r: (r[2], -r[3])):
