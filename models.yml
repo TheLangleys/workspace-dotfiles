@@ -69,6 +69,7 @@
   description: |
     Primary decision maker.
     Good design skills.
+    When the Claude provider's usage quota runs out, switch to the Gemini provider.
   efforts:
     - effort: xhigh
       pareto: false
@@ -92,6 +93,7 @@
   provider: claude
   description: |
     Good code reviewer.
+    When the Claude provider's usage quota runs out, switch to the Gemini provider.
   efforts:
     - effort: xhigh
       pareto: false
