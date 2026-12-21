@@ -160,17 +160,6 @@
       usd-cost-per-task: 0.20
       intelligence-index: 34
       time-per-task-min: 4.1
-- model: grok-4.7
-  provider: grok
-  description: |
-    A judge, or an alternative reviewer.
-    Kept for councils, as a third provider, for now.
-  efforts:
-    - effort: high
-      pareto: false
-      usd-cost-per-task: 11.31
-      intelligence-index: 33
-      time-per-task-min: 20.5
 
 # Per-effort benchmarks are grouped at https://artificialanalysis.ai/models/gemini-4-neon.
 - model: gemini-4-neon

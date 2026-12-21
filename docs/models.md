@@ -28,7 +28,6 @@ Each chart bar's label ends with the effort in parentheses, such as `GPT-6.3 Ast
 | `sonnet-5.6` | `claude-sonnet-5-6` | `xhigh`, `high`, `medium` |
 | `gpt-6.2-sol` | `gpt-6-2-sol` | `xhigh`, `high`, `medium` |
 | `gpt-6.1-terra` | `gpt-6-1-terra` | `xhigh`, `high`, `medium` |
-| `grok-4.7` | `grok-4-7` | `high` |
 | `gemini-4-neon` | `gemini-4-neon` | `high`, `medium` |
 
 Record efforts in descending order. Most models use the band between their lowest and highest efforts (`medium`, `high`, `xhigh`, or the middle two for `gemini-4-neon`), omitting `low`, `max`, `non-reasoning`, and `persistent`; `gpt-6.3-astra` also includes `low`.
@@ -48,7 +47,6 @@ CATALOG = [
     ("sonnet-5.6", "claude-sonnet-5-6", ["xhigh", "high", "medium"]),
     ("gpt-6.2-sol", "gpt-6-2-sol", ["xhigh", "high", "medium"]),
     ("gpt-6.1-terra", "gpt-6-1-terra", ["xhigh", "high", "medium"]),
-    ("grok-4.7", "grok-4-7", ["high"]),
     ("gemini-4-neon", "gemini-4-neon", ["high", "medium"]),
 ]
 
