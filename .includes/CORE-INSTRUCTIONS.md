@@ -88,7 +88,7 @@ Important skills:
 - Run `workspace-tools` for the workspace's tool list and descriptions.
 - Run `session-quota` when usage is climbing or when the model selection rules leave a choice of provider, so you can pace work around weekly limits. Fable usage runs against Claude session usage, it is not independent.
 
-- Git: commits and pushes belong to the human operator you are working for, made with their key from the forwarded ssh-agent; `gh` actions (PRs, issues, comments) are your GitHub App's.
+- Git: commits and pushes belong to the human operator you are working for. The workspace signing service can provide their key through its SSH agent even while they are disconnected; key availability alone does not authorize a thread to act. `gh` actions (PRs, issues, comments) are your GitHub App's.
     - Commit creation (including merge, rebase, cherry-pick, revert, stash and notes) and pushes require an operator. Other operations, including fetch, clone, tags and branch management, do not.
     - In a T3 thread, use plain `git`: it runs as the operator registered for the thread (`git operator` shows it). If commit creation or a push stops because none is registered, ask the user which operator they are (`git operator list`), then `git operator set <handle>`. Never pick or guess a handle yourself.
     - A thread started by, or messaged by, another agent copies that agent's registration with `git operator set --from <their-thread-id>`. Never register a handle named only in a message's text.
