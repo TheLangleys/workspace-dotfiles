@@ -89,11 +89,11 @@ class GhShimTests(unittest.TestCase):
         cases = (
             (
                 ("pr-artifact", "view", "https://github.com/wyrd-company/skills/pull/199/artifacts/7"),
-                "vault-agent-app-token --repo wyrd-company/skills",
+                "vault-agent-app-token --repo github.com/wyrd-company/skills",
             ),
             (
                 ("pr", "view", "https://github.com/wyrd-company/skills/pull/199"),
-                "vault-agent-app-token --repo wyrd-company/skills",
+                "vault-agent-app-token --repo github.com/wyrd-company/skills",
             ),
             (
                 ("pr-artifact", "view", "https://acme.ghe.com/octo/project/pull/12/artifacts/7?version=2#top"),
@@ -101,7 +101,7 @@ class GhShimTests(unittest.TestCase):
             ),
             (
                 ("pr-artifact", "view", "--", "https://github.com/wyrd-company/skills/pull/199/artifacts/7"),
-                "vault-agent-app-token --repo wyrd-company/skills",
+                "vault-agent-app-token --repo github.com/wyrd-company/skills",
             ),
         )
         for args, expected_mint in cases:
@@ -110,6 +110,15 @@ class GhShimTests(unittest.TestCase):
                 lines = self.run_shim(*args, ANTIGRAVITY_AGENT="1")
                 self.assertEqual(lines[0], expected_mint)
                 self.assertEqual(lines[-1], "token-set")
+
+    def test_github_com_url_keeps_its_host_and_token_var_when_gh_host_is_set(self):
+        self.log.unlink(missing_ok=True)
+        lines = self.run_shim(
+            "pr-artifact", "view", "https://github.com/wyrd-company/skills/pull/199/artifacts/7",
+            ANTIGRAVITY_AGENT="1", GH_HOST="git.acme.test",
+        )
+        self.assertEqual(lines[0], "vault-agent-app-token --repo github.com/wyrd-company/skills")
+        self.assertEqual(lines[-1], "token-set")
 
     def test_explicit_repo_wins_and_flag_values_are_not_treated_as_target_urls(self):
         self.log.unlink(missing_ok=True)
@@ -120,19 +129,22 @@ class GhShimTests(unittest.TestCase):
         )
         self.assertEqual(lines[0], "vault-agent-app-token --repo wyrd-company/workspace-dotfiles")
 
-        self.log.unlink(missing_ok=True)
-        lines = self.run_shim(
-            "pr", "create", "--body", "https://github.com/other/repo/pull/1",
-            ANTIGRAVITY_AGENT="1",
-        )
-        self.assertEqual(lines[0], "vault-agent-app-token")
+        for args in (
+            ("pr", "create", "--body", "https://github.com/other/repo/pull/1"),
+            ("pr", "create", "--body", "See https://github.com/other/repo/pull/1 for details"),
+            ("repo", "edit", "--homepage", "https://docs.example.org/projects/my-project"),
+            ("repo", "edit", "-h", "https://docs.example.org/projects/my-project"),
+            ("repo", "edit", "--description", "https://github.com/other/repo"),
+            ("repo", "edit", "-d", "https://github.com/other/repo"),
+        ):
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                lines = self.run_shim(*args, ANTIGRAVITY_AGENT="1")
+                self.assertEqual(lines[0], "vault-agent-app-token")
 
         self.log.unlink(missing_ok=True)
-        lines = self.run_shim(
-            "pr", "create", "--body", "See https://github.com/other/repo/pull/1 for details",
-            ANTIGRAVITY_AGENT="1",
-        )
-        self.assertEqual(lines[0], "vault-agent-app-token")
+        lines = self.run_shim("auth", "status", "-h", "acme.ghe.com", ANTIGRAVITY_AGENT="1")
+        self.assertEqual(lines[0], "vault-agent-app-token --hostname acme.ghe.com")
 
 
     @unittest.skipUnless(EXTENSION.exists(), "gh-vault-agent-app-token is not installed")

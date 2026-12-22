@@ -61,8 +61,12 @@ for a in "$@"; do
     case "$prev" in
       --repo | -R) repo="$a"; prev=""; continue ;;
       --hostname) hostname="$a"; prev=""; continue ;;
-      -h) if [ "${1:-}" = auth ]; then hostname="$a"; prev=""; continue; fi ;;
-      -b | --body | -t | --title | -n | --notes | -m | --message | --name | --jq | -q | --template | -f | --raw-field | -F | --field)
+      -h)
+        if [ "${1:-}" = auth ]; then
+          hostname="$a"
+        fi
+        prev=""; continue ;;
+      -b | --body | -d | --description | --homepage | -t | --title | -n | --notes | -m | --message | --name | --jq | -q | --template | -f | --raw-field | -F | --field)
         prev=""; continue ;;
     esac
     case "$a" in
@@ -79,11 +83,7 @@ for a in "$@"; do
     u_host="${BASH_REMATCH[1],,}"
     u_owner="${BASH_REMATCH[2]}"
     u_name="${BASH_REMATCH[3]%.git}"
-    if [ "$u_host" = "github.com" ]; then
-      url_repo="$u_owner/$u_name"
-    else
-      url_repo="$u_host/$u_owner/$u_name"
-    fi
+    url_repo="$u_host/$u_owner/$u_name"
   fi
 done
 [ -n "$repo" ] || repo="$url_repo"
