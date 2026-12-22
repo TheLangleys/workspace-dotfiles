@@ -41,12 +41,19 @@ class GitOperatorTests(unittest.TestCase):
             'exec git "$@"\n'
         )
         automation.chmod(0o755)
-        # A token is any text here: "good" is valid and grants wyrd-company, "other" is valid without the grant.
+        # A token is any text here: "good" is valid and grants wyrd-company, "other" is valid without the grant, "cut" is
+        # the start of a token and any other text is a token that expired.
         # It answers only a check that a client set to work offline cannot turn into one without the revocations.
         kynes = self.bin / "kynes"
         kynes.write_text(
             '#!/bin/sh\n'
-            'case "$KYNES_TOKEN${REVOKED:-}" in good|other) ;; *) echo "error: the token is not valid" >&2; exit 1 ;; esac\n'
+            'case "$KYNES_TOKEN${REVOKED:-}" in\n'
+            '  good|other) ;;\n'
+            '  *)\n'
+            '    [ "$KYNES_TOKEN" = cut ] && reason=malformed || reason=expired\n'
+            '    case "$*" in *--json*) echo "{\\"reason\\":\\"$reason\\"}" ;; esac\n'
+            '    echo "error: the token is not valid: $reason" >&2; exit 1 ;;\n'
+            'esac\n'
             'case "$KYNES_TOKEN $*" in\n'
             '  "good verify --no-offline --json") echo \'{"grants":[{"name":"merge","value":"a"},{"name":"commit-as-bot","value":"wyrd-company"}]}\' ;;\n'
             '  "other verify --no-offline --json") echo \'{"grants":[{"name":"merge","value":"a"}]}\' ;;\n'
@@ -564,6 +571,14 @@ class GitOperatorTests(unittest.TestCase):
                 self.assertIn(why, result.stderr)
                 self.assertNotEqual(self.run_git("operator", "bot", thread=True).returncode, 0)
                 self.assert_requires_operator("commit", "--allow-empty", "-m", "blocked", thread=True)
+
+    def test_a_token_cut_short_says_how_to_read_it_whole(self):
+        # T3 shortens a message read without maxCharsPerItem, and an agent passed on the part it got
+        cut = self.set_token("cut", check=False)
+        self.assertEqual(cut.returncode, 1)
+        self.assertIn("KYNES_TOKEN holds 3 characters", cut.stderr)
+        self.assertIn("maxCharsPerItem 20000", cut.stderr)
+        self.assertNotIn("cut short", self.set_token("expired", check=False).stderr)
 
     def test_registered_operator_takes_the_place_of_the_bot(self):
         self.set_token()

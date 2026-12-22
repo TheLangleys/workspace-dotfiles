@@ -73,7 +73,14 @@ set_token() { # keep the Kynes token in KYNES_TOKEN, with the name and email of 
     return
   fi
   # Shows the agent what the token says, with the directives it must follow
-  kynes verify --no-offline || { echo "git operator: the token was not kept." >&2; exit 1; }
+  kynes verify --no-offline || {
+    echo "git operator: the token was not kept." >&2
+    if [ "$(kynes verify --no-offline --json 2>/dev/null | jq -r .reason)" = malformed ]; then
+      echo "     It may have been cut short: KYNES_TOKEN holds ${#KYNES_TOKEN} characters. If you read the token with" >&2
+      echo "     t3_thread_read, read its message again with maxCharsPerItem 20000 and pass on all of it." >&2
+    fi
+    exit 1
+  }
   owner=$(kynes verify --no-offline --json | jq -r '[.grants[] | select(.name == "commit-as-bot").value][0] // empty')
   if [ -z "$owner" ]; then
     echo "git operator: the token holds no commit-as-bot grant, so it was not kept." >&2
