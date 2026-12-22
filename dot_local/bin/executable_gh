@@ -48,25 +48,45 @@ done
 
 # An explicit --repo/-R selects the installation owner, and --hostname (-h
 # for `gh auth`) the host, as gh would use them. (GH_REPO is read by the
-# extension itself.)
+# extension itself.) When --repo/-R is omitted, a standalone GitHub repository,
+# issue, pull request, or artifact URL in a positional argument also selects
+# the target repository and host.
 repo=""
+url_repo=""
 hostname=""
 prev=""
+end_opts=0
 for a in "$@"; do
-  case "$prev" in
-    --repo | -R) repo="$a" ;;
-    --hostname) hostname="$a" ;;
-    -h) [ "${1:-}" = auth ] && hostname="$a" ;;
-  esac
-  case "$a" in
-    --) break ;;
-    --repo=* | -R=*) repo="${a#*=}" ;;
-    -R?*) repo="${a#-R}" ;;
-    --hostname=*) hostname="${a#*=}" ;;
-    -h=*) [ "${1:-}" = auth ] && hostname="${a#*=}" ;;
-  esac
-  prev="$a"
+  if [ "$end_opts" -eq 0 ]; then
+    case "$prev" in
+      --repo | -R) repo="$a"; prev=""; continue ;;
+      --hostname) hostname="$a"; prev=""; continue ;;
+      -h) if [ "${1:-}" = auth ]; then hostname="$a"; prev=""; continue; fi ;;
+      -b | --body | -t | --title | -n | --notes | -m | --message | --name | --jq | -q | --template | -f | --raw-field | -F | --field)
+        prev=""; continue ;;
+    esac
+    case "$a" in
+      --) end_opts=1; prev=""; continue ;;
+      --repo=* | -R=*) repo="${a#*=}"; prev=""; continue ;;
+      -R?*) repo="${a#-R}"; prev=""; continue ;;
+      --hostname=*) hostname="${a#*=}"; prev=""; continue ;;
+      -h=*) if [ "${1:-}" = auth ]; then hostname="${a#*=}"; fi; prev=""; continue ;;
+      -*) prev="$a"; continue ;;
+    esac
+  fi
+  prev=""
+  if [ -z "$url_repo" ] && [[ "$a" =~ ^https?://([A-Za-z0-9.-]+)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)(/(pull|issues|discussions|commit|releases|actions|runs|artifacts)(/[^[:space:]]*)?|/?([?#][^[:space:]]*)?)$ ]]; then
+    u_host="${BASH_REMATCH[1],,}"
+    u_owner="${BASH_REMATCH[2]}"
+    u_name="${BASH_REMATCH[3]%.git}"
+    if [ "$u_host" = "github.com" ]; then
+      url_repo="$u_owner/$u_name"
+    else
+      url_repo="$u_host/$u_owner/$u_name"
+    fi
+  fi
 done
+[ -n "$repo" ] || repo="$url_repo"
 mint_args=()
 [ -n "$repo" ] && mint_args+=(--repo "$repo")
 [ -n "$hostname" ] && mint_args+=(--hostname "$hostname")

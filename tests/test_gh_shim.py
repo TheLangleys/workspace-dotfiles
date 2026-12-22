@@ -85,6 +85,55 @@ class GhShimTests(unittest.TestCase):
         lines = self.run_shim("api", "user", GROK_AGENT="")
         self.assertEqual(lines, ["api user", "token-unset"])
 
+    def test_github_url_argument_selects_repo_and_host_when_repo_flag_is_omitted(self):
+        cases = (
+            (
+                ("pr-artifact", "view", "https://github.com/wyrd-company/skills/pull/199/artifacts/7"),
+                "vault-agent-app-token --repo wyrd-company/skills",
+            ),
+            (
+                ("pr", "view", "https://github.com/wyrd-company/skills/pull/199"),
+                "vault-agent-app-token --repo wyrd-company/skills",
+            ),
+            (
+                ("pr-artifact", "view", "https://acme.ghe.com/octo/project/pull/12/artifacts/7?version=2#top"),
+                "vault-agent-app-token --repo acme.ghe.com/octo/project",
+            ),
+            (
+                ("pr-artifact", "view", "--", "https://github.com/wyrd-company/skills/pull/199/artifacts/7"),
+                "vault-agent-app-token --repo wyrd-company/skills",
+            ),
+        )
+        for args, expected_mint in cases:
+            with self.subTest(args=args):
+                self.log.unlink(missing_ok=True)
+                lines = self.run_shim(*args, ANTIGRAVITY_AGENT="1")
+                self.assertEqual(lines[0], expected_mint)
+                self.assertEqual(lines[-1], "token-set")
+
+    def test_explicit_repo_wins_and_flag_values_are_not_treated_as_target_urls(self):
+        self.log.unlink(missing_ok=True)
+        lines = self.run_shim(
+            "pr-artifact", "view", "-R", "wyrd-company/workspace-dotfiles",
+            "https://github.com/other/repo/pull/1/artifacts/2",
+            ANTIGRAVITY_AGENT="1",
+        )
+        self.assertEqual(lines[0], "vault-agent-app-token --repo wyrd-company/workspace-dotfiles")
+
+        self.log.unlink(missing_ok=True)
+        lines = self.run_shim(
+            "pr", "create", "--body", "https://github.com/other/repo/pull/1",
+            ANTIGRAVITY_AGENT="1",
+        )
+        self.assertEqual(lines[0], "vault-agent-app-token")
+
+        self.log.unlink(missing_ok=True)
+        lines = self.run_shim(
+            "pr", "create", "--body", "See https://github.com/other/repo/pull/1 for details",
+            ANTIGRAVITY_AGENT="1",
+        )
+        self.assertEqual(lines[0], "vault-agent-app-token")
+
 
     @unittest.skipUnless(EXTENSION.exists(), "gh-vault-agent-app-token is not installed")
     def test_a_harness_without_an_app_stops_before_any_gh_call(self):
