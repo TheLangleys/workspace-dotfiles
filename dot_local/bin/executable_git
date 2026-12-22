@@ -6,7 +6,9 @@
 #      set it to `automation` to use the organisation's App. Inside a T3 thread it must match the
 #      registered operator, and `automation` is refused.
 #   2. T3CODE_THREAD_ID set and registered with `git operator set`: that operator.
-#   3. No operator: commit creation and pushes stop, in terminals as well as T3 threads.
+#   3. No operator, but the thread holds a Kynes token (`git operator set --token`): the bot of the
+#      thread's agent, in the repositories of the GitHub owner the token's `commit-as-bot` grant names.
+#   4. Neither: commit creation and pushes stop, in terminals as well as T3 threads.
 #      Everything else (including fetch, clone and tags) passes through.
 #
 # Identity = user.name, user.email (chosen by the GitHub owner of `origin`) and core.sshCommand
@@ -48,6 +50,7 @@ query_git() { WYRD_GIT_SHIM_QUERY="$real_git" "$real_git" "$@"; }
 
 operators_dir="$HOME/.config/git/operators"
 registry_dir="${XDG_STATE_HOME:-$HOME/.local/state}/git-operators/threads"
+bots_dir="${XDG_STATE_HOME:-$HOME/.local/state}/git-operators/bots"
 
 # Global options before the subcommand, kept so `remote get-url origin` sees the same -C/--git-dir.
 prefix=()
@@ -309,15 +312,15 @@ needs_identity() {
   esac
 }
 
-thread_file() { # the registry file for a thread id; ids may contain `/`, `:` and `%`
-  local id=$1
+thread_file() { # thread_file <directory> <thread id>; ids may contain `/`, `:` and `%`
+  local id=$2
   id=${id//%/%25}; id=${id//\//%2F}
-  printf '%s/%s' "$registry_dir" "$id"
+  printf '%s/%s' "$1" "$id"
 }
 
 registered=""
-if [ -n "${T3CODE_THREAD_ID:-}" ] && [ -r "$(thread_file "$T3CODE_THREAD_ID")" ]; then
-  read -r registered <"$(thread_file "$T3CODE_THREAD_ID")" || true
+if [ -n "${T3CODE_THREAD_ID:-}" ] && [ -r "$(thread_file "$registry_dir" "$T3CODE_THREAD_ID")" ]; then
+  read -r registered <"$(thread_file "$registry_dir" "$T3CODE_THREAD_ID")" || true
 fi
 
 known_operators() { ls "$operators_dir" 2>/dev/null | tr '\n' ' '; }
@@ -331,6 +334,50 @@ ask_message() {
     echo "git: '$sub' requires an operator. Run: git <handle> $sub ..." >&2
   fi
   echo "     Known operators: $(known_operators)" >&2
+}
+
+find_owner() { # set `owner` to the GitHub owner of `origin`, or to nothing
+  local remote
+  remote=$(query_git "${prefix[@]}" remote get-url origin 2>/dev/null) || {
+    # Origin is optional. Report shim re-entry even though ordinary lookup errors are quiet.
+    if [ "$?" -eq "$recursive_query_status" ]; then reject_recursive_query "$real_git"; fi
+  }
+  owner=$(printf '%s' "$remote" | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+)/.*$#\2#p')
+}
+
+# Run git as the bot of this thread's agent, when the thread's Kynes token grants it for the owner of
+# `origin`. The token is checked on every call, so a revoked or expired one stops the next commit or push;
+# --no-offline, as a client set to work offline would skip the revocations.
+# Says why and returns when it may not.
+run_as_bot() {
+  local login email token github
+  { read -r login && read -r email && read -r token; } <"$(thread_file "$bots_dir" "$T3CODE_THREAD_ID")" || return
+  find_owner
+  if [ -z "$owner" ]; then
+    echo "git: this thread commits as $login only in GitHub repositories, and 'origin' is not one." >&2
+    return
+  fi
+  KYNES_TOKEN=$token kynes verify --no-offline --grant "commit-as-bot=$owner" >/dev/null || {
+    echo "git: this thread's Kynes token does not let it commit or push as $login for '$owner'." >&2
+    return
+  }
+  # The bot is a GitHub App, which has no SSH key: Git gets its credentials, and HTTPS in place of SSH, for this
+  # owner's repositories only. Git matches them to the address it pushes to, whatever `origin` or its push URL says,
+  # so a push to any other meets git-ssh-guard or has no credentials, and fails.
+  github="https://github.com/$owner"
+  export GH_LOGIN=$login  # the App git-credential-automation mints a token for
+  export GIT_COMMITTER_NAME="$login" GIT_COMMITTER_EMAIL="$email" GIT_SSH_COMMAND="$self_dir/git-ssh-guard"
+  unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_SSH OPERATOR
+  exec "$real_git" \
+    "${prefix[@]}" \
+    -c user.name="$login" \
+    -c user.email="$email" \
+    -c "credential.$github.helper=" \
+    -c "credential.$github.helper=automation" \
+    -c credential.https://github.com.useHttpPath=true \
+    -c "url.$github/.insteadOf=git@github.com:$owner/" \
+    -c "url.$github/.insteadOf=ssh://git@github.com/$owner/" \
+    "${invocation_args[@]}"
 }
 
 # Accept the previous name while launchers switch. Pass only OPERATOR to nested Git calls.
@@ -360,6 +407,7 @@ if [ -n "$requested_operator" ]; then
 elif [ -n "$registered" ]; then
   operator=$registered
 elif needs_identity; then
+  if [ -n "${T3CODE_THREAD_ID:-}" ] && [ -r "$(thread_file "$bots_dir" "$T3CODE_THREAD_ID")" ]; then run_as_bot; fi
   ask_message
   exit 1
 fi
@@ -378,11 +426,7 @@ conf="$operators_dir/$operator"
 # shellcheck disable=SC1090
 . "$conf"   # OP_NAME, OP_PUBKEY, OP_EMAIL_DEFAULT, OP_EMAIL_<OWNER>
 
-remote=$(query_git "${prefix[@]}" remote get-url origin 2>/dev/null) || {
-  # Origin is optional. Report shim re-entry even though ordinary lookup errors are quiet.
-  if [ "$?" -eq "$recursive_query_status" ]; then reject_recursive_query "$real_git"; fi
-}
-owner=$(printf '%s' "$remote" | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+)/.*$#\2#p')
+find_owner
 owner_var=OP_EMAIL_$(printf '%s' "$owner" | tr 'a-z-' 'A-Z_')
 email=${!owner_var:-$OP_EMAIL_DEFAULT}
 

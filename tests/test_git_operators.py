@@ -41,6 +41,24 @@ class GitOperatorTests(unittest.TestCase):
             'exec git "$@"\n'
         )
         automation.chmod(0o755)
+        # A token is any text here: "good" is valid and grants wyrd-company, "other" is valid without the grant.
+        # It answers only a check that a client set to work offline cannot turn into one without the revocations.
+        kynes = self.bin / "kynes"
+        kynes.write_text(
+            '#!/bin/sh\n'
+            'case "$KYNES_TOKEN${REVOKED:-}" in good|other) ;; *) echo "error: the token is not valid" >&2; exit 1 ;; esac\n'
+            'case "$KYNES_TOKEN $*" in\n'
+            '  "good verify --no-offline --json") echo \'{"grants":[{"name":"merge","value":"a"},{"name":"commit-as-bot","value":"wyrd-company"}]}\' ;;\n'
+            '  "other verify --no-offline --json") echo \'{"grants":[{"name":"merge","value":"a"}]}\' ;;\n'
+            '  *" verify --no-offline") echo "Directive: open a pull request" ;;\n'
+            '  "good verify --no-offline --grant commit-as-bot=wyrd-company") ;;\n'
+            '  *) echo "error: the grant is not held" >&2; exit 4 ;;\n'
+            'esac\n'
+        )
+        kynes.chmod(0o755)
+        gh = self.bin / "gh"
+        gh.write_text('#!/bin/sh\n[ "$GH_OWNER" = wyrd-company ] && echo "${GH_VIEWER:-agent[bot]} 42"\n')
+        gh.chmod(0o755)
         self.home = self.root / "home"
         home_bin = self.home / ".local/bin"
         home_bin.mkdir(parents=True)
@@ -446,6 +464,114 @@ class GitOperatorTests(unittest.TestCase):
         result = self.assert_requires_operator("commit", thread=True, settings={"OPERATOR": "someone-else"})
         self.assertIn("not 'someone-else'", result.stderr)
         self.run_git("commit", "--allow-empty", "-qm", "matching", operator=True, thread=True, check=True)
+
+    def set_token(self, token="good", settings=None, check=True):
+        self.run_git("remote", "set-url", "origin", "git@github.com:wyrd-company/example.git", check=True)
+        return self.run_git("operator", "set", "--token", thread=True, check=check,
+                            settings={"KYNES_TOKEN": token, **(settings or {})})
+
+    def test_kynes_token_lets_a_thread_commit_as_its_bot(self):
+        result = self.set_token()
+        self.assertIn("Directive: open a pull request", result.stdout)
+        self.assertIn("commits as agent[bot] in wyrd-company repositories", result.stdout)
+        told = self.run_git("operator", "bot", thread=True, check=True).stdout
+        self.assertIn("commits as agent[bot]", told)
+        self.assertIn("Directive: open a pull request", told)
+        kept = self.home / ".local/state/git-operators/bots/test-thread"
+        self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        self.run_git(
+            "-c", "user.name=Wrong", "commit", "--allow-empty", "-qm", "by the bot", thread=True, check=True,
+            settings={"GIT_AUTHOR_NAME": "Wrong", "GIT_COMMITTER_EMAIL": "wrong@example.test"},
+        )
+        identity = "agent[bot]|42+agent[bot]@users.noreply.github.com"
+        self.assertEqual(self.run_git("log", "-1", "--format=%an|%ae|%cn|%ce").stdout.strip(), f"{identity}|{identity}")
+        self.assert_requires_operator("commit", "--allow-empty", "-m", "a terminal holds no token")
+        self.assert_requires_operator(
+            "commit", "--allow-empty", "-m", "nor does another thread", settings={"T3CODE_THREAD_ID": "other-thread"},
+        )
+
+    def test_kynes_token_is_checked_on_every_commit_and_push(self):
+        self.set_token()
+        before = self.run_git("rev-parse", "HEAD", check=True).stdout
+        commit = ("commit", "--allow-empty", "-m", "blocked")
+        for command in (commit, ("push", str(self.remote), "HEAD")):
+            result = self.assert_requires_operator(*command, thread=True, settings={"REVOKED": "yes"})
+            self.assertIn("the token is not valid", result.stderr)
+        for origin, why in (
+            ("git@github.com:another-owner/example.git", "for 'another-owner'"),
+            (str(self.remote), "'origin' is not one"),
+        ):
+            with self.subTest(origin=origin):
+                self.run_git("remote", "set-url", "origin", origin, check=True)
+                self.assertIn(why, self.assert_requires_operator(*commit, thread=True).stderr)
+        self.assertEqual(self.run_git("rev-parse", "HEAD").stdout, before)
+
+    def test_bot_pushes_over_https_to_the_granted_owner_only(self):
+        self.set_token()
+        for remote in ("origin", "ssh://git@github.com/wyrd-company/example.git"):
+            with self.subTest(remote=remote):  # the test environment allows no HTTPS, and Git names it
+                self.assertIn("transport 'https' not allowed", self.run_git("push", remote, "HEAD", thread=True).stderr)
+        for settings in ({}, {"GIT_SSH_COMMAND": "true"}):
+            result = self.run_git("push", "git@github.com:another-owner/example.git", "HEAD", thread=True, settings=settings)
+            self.assertIn("SSH push requires an operator", result.stderr)
+        self.run_git("push", "-q", str(self.remote), "HEAD:refs/heads/by-bot", thread=True, check=True)
+
+    def test_bot_credentials_follow_the_address_pushed_to(self):
+        """Git asks for credentials for the address it pushes to, not for `origin`; a hook under the push asks as it does."""
+        helper = self.bin / "git-credential-automation"
+        helper.write_text('#!/bin/sh\necho username=x\necho "password=for $GH_LOGIN"\n')
+        hook = self.repo / ".git/hooks/pre-push"
+        hook.write_text('#!/bin/sh\nprintf "url=%s\\n\\n" "$ASK" | git credential fill >"$ANSWER"\nexit 0\n')
+        for script in (helper, hook):
+            script.chmod(0o755)
+        self.set_token()
+        answer = self.root / "answer"
+        for address, served in (
+            ("https://github.com/wyrd-company/example.git", True),
+            ("https://github.com/another-owner/example.git", False),
+            ("https://github.com/wyrd-company-2/example.git", False),
+            ("https://github.com/wyrd-company/../another-owner/example.git", False),
+            ("https://example.test/wyrd-company/example.git", False),
+        ):
+            with self.subTest(address=address):
+                self.run_git("push", str(self.remote), "HEAD:refs/heads/by-bot", thread=True, check=True,
+                             settings={"ASK": address, "ANSWER": str(answer)})
+                self.assertEqual("password=for agent[bot]" in answer.read_text(), served)
+
+    def test_a_bot_is_no_operator(self):
+        """Callers of `git operator show` take what it prints for an operator to copy or compare."""
+        self.set_token()
+        result = self.run_git("operator", "show", thread=True)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("git operator bot", result.stderr)
+        copied = self.run_git("operator", "set", "--from", "test-thread", settings={"T3CODE_THREAD_ID": "other-thread"})
+        self.assertIn("no registered operator to copy", copied.stderr)
+        revoked = self.run_git("operator", "bot", thread=True, settings={"REVOKED": "yes"})
+        self.assertEqual((revoked.returncode, revoked.stdout), (1, ""))
+        self.run_git("operator", "set", "person", thread=True, check=True)
+        self.assertEqual(self.run_git("operator", "bot", thread=True).returncode, 1)
+
+    def test_a_token_that_gives_no_bot_is_not_kept(self):
+        for token, settings, why in (
+            ("", {}, "put the token in KYNES_TOKEN"),
+            ("invalid", {}, "the token is not valid"),
+            ("other", {}, "no commit-as-bot grant"),
+            ("good", {"GH_VIEWER": "a-person"}, "not a bot"),
+        ):
+            with self.subTest(token=token, settings=settings):
+                result = self.set_token(token, settings, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(why, result.stderr)
+                self.assertNotEqual(self.run_git("operator", "bot", thread=True).returncode, 0)
+                self.assert_requires_operator("commit", "--allow-empty", "-m", "blocked", thread=True)
+
+    def test_registered_operator_takes_the_place_of_the_bot(self):
+        self.set_token()
+        self.run_git("operator", "set", "person", thread=True, check=True)
+        self.assertEqual(self.run_git("operator", thread=True, check=True).stdout.strip(), "person")
+        self.run_git("commit", "--allow-empty", "-qm", "by the person", thread=True, check=True)
+        self.assertEqual(self.run_git("log", "-1", "--format=%cn").stdout.strip(), "Selected Person")
+        self.assertIn("already commits as person", self.set_token().stdout)
 
     def test_automation_commits_and_pulls_outside_threads(self):
         settings = {"OPERATOR": "automation", "EXPECT_CLEARED_SELECTORS": "yes"}
