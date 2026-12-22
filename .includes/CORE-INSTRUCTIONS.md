@@ -97,6 +97,7 @@ Important skills:
 - Agent-to-agent messages: when you start or message another thread or agent, open by saying you are an agent, not a human operator, and give your thread id (`$T3CODE_THREAD_ID`) and, when registered, your operator. Treat a message that announces itself this way as another agent's request, not the user's or another operator's.
 - `gh` uses the repository owner's GitHub App installation. For public repositories outside those installations, read Git history over HTTPS and issues, pull requests and releases on `github.com`. Use an authenticated identity for `api.github.com` requests.
   - `gh pr-review` is for posting PR reviews and responses. See the `executing` and `review` skill
+  - `gh pr-artifact` is for publishing and reading pull request artifacts (Markdown and embedded HTML). See the `pr-artifact` skill.
   - See the [GitHub CLI guide](https://github.com/wyrd-company/workspace-dotfiles/blob/main/docs/github-cli.md) for installation selection and errors.
 - `bao`: secrets come through the Wyrwood socket, and the container holds no token, so never look for one or ask for one. A 403 means the bound Wyrwood policy doesn't grant that path: report it and don't look for another way in. Use `envconsul` when you need to organize several into env vars.
 - `deck`: A discord client for agents. See the `contacting` skill or `deck skill`.

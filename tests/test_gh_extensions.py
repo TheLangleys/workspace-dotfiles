@@ -18,7 +18,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "run_after_gh-extensions.sh.tmpl"
-EXTENSIONS = ("gh-download", "gh-poi", "gh-pr-review", "gh-stack")
+EXTENSIONS = ("gh-download", "gh-poi", "gh-pr-artifact", "gh-pr-review", "gh-stack")
 
 # Owner as gh-vault-agent-app-token 0.4.1 resolves it: GH_REPO's owner, then GH_OWNER (identity.ResolveTarget)
 FAKE_GH = r"""#!/bin/sh
@@ -88,7 +88,7 @@ class GhExtensionsTests(unittest.TestCase):
         self.assertEqual(
             self.installs(),
             [f"extension install {ext} owner=acme" for ext in
-             ("yuler/gh-download", "seachicken/gh-poi", "agynio/gh-pr-review", "github/gh-stack")],
+             ("yuler/gh-download", "seachicken/gh-poi", "github/gh-pr-artifact", "agynio/gh-pr-review", "github/gh-stack")],
         )
 
     def test_locks_the_extensions_directory_under_xdg_data_home(self):

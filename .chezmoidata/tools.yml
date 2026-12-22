@@ -289,6 +289,12 @@ tools:
       gh_extension:
         repository: seachicken/gh-poi
 
+  - name: gh-pr-artifact
+    description: publish, edit, view, list and delete pull request artifacts
+    install:
+      gh_extension:
+        repository: github/gh-pr-artifact
+
   - name: gh-pr-review
     description: submit pull request reviews and reply to review comments
     install:
