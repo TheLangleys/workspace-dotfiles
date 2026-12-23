@@ -21,7 +21,7 @@ When an issue asks for evidence, link the issue in each memory and record what h
 
 Every memory call takes these choices from you:
 
-- **Folder:** pass the `memory/` folder of the project you are working in as `cwd`, to save and to search. That folder selects the project's store. With a folder outside it, a search misses the project's notes and a save to the project lands outside its store.
+- **Folder:** pass the `memory/` folder of the project you are working in as `cwd`, to save and to search. That folder selects the project's store. With a folder outside it, a search misses the project's notes and a save to the project lands outside its store. The project folder is the parent of the repository folder, which holds the bare repository (`<repo>.git`) and its worktrees; from any of those worktrees, `git rev-parse --path-format=absolute --git-common-dir` prints the bare repository's path. When the project folder has no `memory/`, its setup is incomplete: report that, and do not create the folder.
 - **Store:** name `scope` on every `remember`, chosen for the note. Use `global` when the note applies whatever the project, such as an operator profile or an observation about a shared tool or skill. Use `project` when it is specific to the project. In a project whose store is not set up yet, a `remember` that names no `scope` stops to ask, or fails.
 - **Source:** tag a `global` note `project:<name>`, with the name, in lower case, of the folder that holds the `memory/` folder you passed, such as `project:kaizen`, because tag filters match case exactly. Kaizen reads a note's project from this tag when it has one, and otherwise from the memory branch the note is on. Every global note is on the same branch, so without the tag its project is lost.
 
