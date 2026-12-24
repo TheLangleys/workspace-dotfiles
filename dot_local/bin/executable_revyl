@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# revyl with its API key from OpenBao, read through the Wyrwood socket (BAO_ADDR) on each call.
+# Managed by workspace-dotfiles; see docs/revyl.md.
+#
+# The key is at kv/workspace/revyl, field api_key. It is passed to revyl as REVYL_API_KEY and never
+# written to disk, so a rotation applies to the next call. A REVYL_API_KEY already set is used as is.
+# The binary is the one .chezmoidata/tools.yml installs, ~/.revyl/bin/revyl.
+set -euo pipefail
+
+path=kv/workspace/revyl
+field=api_key
+real="$HOME/.revyl/bin/revyl"
+
+fail() {
+  printf 'revyl wrapper: %s\n' "$*" >&2
+  exit 1
+}
+
+[[ -x "$real" ]] || fail "$real is not installed; run chezmoi apply (see docs/install-scripts.md)."
+
+if [[ -z "${REVYL_API_KEY:-}" ]]; then
+  command -v bao >/dev/null 2>&1 || fail "bao is required to read the API key through Wyrwood."
+  REVYL_API_KEY=$(bao kv get -field="$field" "$path") \
+    || fail "Cannot read $field from $path through Wyrwood; check that the bound policy grants it (see docs/revyl.md)."
+  [[ -n "$REVYL_API_KEY" ]] || fail "$path has an empty $field."
+  export REVYL_API_KEY
+fi
+
+# Macs go in this thread's resource ledger (see docs/ledger.md): `computer create` acquires the Mac it creates, and
+# `computer stop` releases it from whichever ledger holds it. A ledger failure warns and never fails revyl.
+ledger_db=${LEDGER_DB:-${T3CODE_THREAD_ID:-}}
+[[ "${1-}" == computer && ( "${2-}" == create || "${2-}" == stop ) ]] || exec "$real" "$@"
+command -v ledger >/dev/null 2>&1 || exec "$real" "$@"
+
+ledger_warn() { printf 'revyl wrapper: ledger: %s\n' "$*" >&2; }
+
+if [[ "$2" == stop ]]; then
+  rc=0
+  "$real" "$@" || rc=$?
+  if [[ $rc -eq 0 && "${3-}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    ledger release --missing-ok --all-dbs "revyl:computer/$3" || ledger_warn "could not release revyl:computer/$3"
+  fi
+  exit "$rc"
+fi
+
+id="" next=""
+for arg in "${@:3}"; do
+  if [[ "$next" == id ]]; then id=$arg; next=""; continue; fi
+  case "$arg" in
+    --id) next=id ;;
+    --id=*) id=${arg#--id=} ;;
+    -h | --help) exec "$real" "$@" ;;
+    --persistent | --from-snapshot | --from-snapshot=*)
+      ledger_warn "a persistent Mac keeps its disk after it stops; record it yourself as revyl:persistent/<id>, with the cleanup 'revyl computer delete <id>'"
+      exec "$real" "$@"
+      ;;
+  esac
+done
+# Choosing the ID here records the Mac before it exists, so a create that is cut off still leaves a record.
+if [[ -z "$id" ]]; then
+  id=$(cat /proc/sys/kernel/random/uuid)
+  set -- "$@" --id "$id"
+fi
+if [[ -z "$ledger_db" ]]; then
+  ledger_warn "no LEDGER_DB or T3CODE_THREAD_ID; record the Mac yourself (docs/ledger.md)"
+  exec "$real" "$@"
+fi
+ledger --db "$ledger_db" acquire "revyl:computer/$id" --replace --cleanup "revyl computer stop $(printf %q "$id")" >/dev/null \
+  || ledger_warn "could not record revyl:computer/$id in $ledger_db"
+rc=0
+"$real" "$@" || rc=$?
+# Forget a Mac only when Revyl says it does not exist: a create that timed out can still be starting one.
+if [[ $rc -ne 0 && "$("$real" computer get "$id" --json 2>/dev/null || true)" == *'"error_code":"inaccessible"'* ]]; then
+  ledger --db "$ledger_db" release "revyl:computer/$id" >/dev/null || ledger_warn "could not release revyl:computer/$id"
+fi
+exit "$rc"

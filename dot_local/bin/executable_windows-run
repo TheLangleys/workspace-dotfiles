@@ -1,0 +1,145 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["modal==1.7.1"]
+# ///
+"""Run one command on a new Windows Server machine, print its output, and delete the machine.
+
+The command's exit code is this command's exit code. See docs/windows-run.md.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+
+IMAGE = "modal/base/windows-server:latest"
+SECRET = "kv/workspace/modal"
+WORK = "C:\\work"
+# The machine outlives the command by this long, so starting it and copying files in do not use up --timeout.
+MARGIN = 300
+
+
+def say(message):
+    print(f"windows-run: {message}", file=sys.stderr, flush=True)
+
+
+def fail(message):
+    say(message)
+    raise SystemExit(2)
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(
+        prog="windows-run", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--push", type=Path, metavar="DIR",
+                        help=f"copy this directory to {WORK} first; in a Git checkout, only files Git tracks or does not ignore")
+    parser.add_argument("--timeout", type=int, default=600, metavar="SECS", help="limit for the command (default 600)")
+    parser.add_argument("--memory", type=int, default=4096, metavar="MIB", help="memory of the machine (default 4096)")
+    parser.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND [ARG...]")
+    args = parser.parse_args(argv)
+    if args.command[:1] == ["--"]:
+        args.command = args.command[1:]
+    if not args.command:
+        parser.error("no command given")
+    if args.push and not args.push.is_dir():
+        parser.error(f"--push: {args.push} is not a directory")
+    return args
+
+
+def set_token():
+    """Read each half of the Modal token that is not already set from OpenBao, through the Wyrwood socket."""
+    for variable, field in (("MODAL_TOKEN_ID", "token_id"), ("MODAL_TOKEN_SECRET", "token_secret")):
+        if os.environ.get(variable):
+            continue
+        result = subprocess.run(["bao", "kv", "get", f"-field={field}", SECRET], stdout=subprocess.PIPE, text=True)
+        if result.returncode or not result.stdout:
+            fail(f"cannot read {field} from {SECRET} through Wyrwood; check that the bound policy grants it")
+        os.environ[variable] = result.stdout
+
+
+def pushed_files(directory):
+    listed = subprocess.run(["git", "-C", str(directory), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                            capture_output=True, text=True)
+    if listed.returncode == 0:
+        paths = {directory / name for name in listed.stdout.split("\0") if name}
+    else:
+        paths = directory.rglob("*")
+    # A link that leads outside the directory would send a file nobody chose to push.
+    return sorted(path for path in paths if path.is_file() and path.resolve().is_relative_to(directory))
+
+
+def push(sandbox, directory):
+    with tempfile.TemporaryDirectory(prefix="windows-run-") as temp:
+        archive = Path(temp) / "push.zip"
+        files = pushed_files(directory)
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for path in files:
+                bundle.write(path, path.relative_to(directory))
+        sandbox.filesystem.copy_from_local(str(archive), "C:/push.zip")
+    unpack = sandbox.exec("tar", "-xf", "C:\\push.zip", "-C", WORK)
+    if unpack.wait() != 0:
+        fail(f"could not unpack {directory} on the machine: {unpack.stderr.read().strip()}")
+    say(f"copied {len(files)} files to {WORK}")
+
+
+def relay(source, target):
+    for chunk in source:
+        target.write(chunk)
+        target.flush()
+
+
+def run(sandbox, command, timeout):
+    """Return the command's exit code, or None when it ran out of time."""
+    started = time.monotonic()
+    process = sandbox.exec(*command, workdir=WORK, timeout=timeout)
+    threads = [threading.Thread(target=relay, args=pair)
+               for pair in ((process.stdout, sys.stdout), (process.stderr, sys.stderr))]
+    for thread in threads:
+        thread.start()
+    code = process.wait()
+    # Modal reports a command it stopped at its timeout as -1, which a program can also return. Output can still be
+    # arriving, so the time that tells them apart is taken here.
+    timed_out = code == -1 and time.monotonic() - started >= timeout
+    for thread in threads:
+        thread.join()
+    return None if timed_out else code
+
+
+def main(argv):
+    args = parse(argv)
+    set_token()
+    import modal
+
+    # A signal must unwind through `finally`, so the machine is deleted.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    started = time.monotonic()
+    # One lasting app holds every run's machine: Modal limits how fast apps can be created.
+    app = modal.App.lookup("windows-run", create_if_missing=True)
+    # If this process is killed outright, Modal deletes the machine when this timeout passes.
+    sandbox = modal.Sandbox.create(app=app, image=modal.Image.from_name(IMAGE),
+                                   memory=args.memory, timeout=args.timeout + MARGIN)
+    try:
+        sandbox.filesystem.make_directory("C:/work")
+        if args.push:
+            push(sandbox, args.push.resolve())
+        code = run(sandbox, args.command, args.timeout)
+    finally:
+        sandbox.terminate(wait=True)
+        say(f"machine {sandbox.object_id} deleted after {time.monotonic() - started:.0f}s")
+    if code is None:
+        say(f"the command did not finish within {args.timeout}s")
+        return 124
+    say(f"exit code {code}")
+    # Windows exit codes are 32 bits and a shell keeps 8, so a failure such as 0x100 would read as success.
+    return code if 0 <= code <= 255 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

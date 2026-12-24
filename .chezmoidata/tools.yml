@@ -282,6 +282,23 @@ tools:
           - 's|"\$INSTALL_DIR/\$MODE" onboard < /dev/tty|:|'
           - 's|"\$INSTALL_DIR/\$MODE" onboard|:|'
 
+  - name: revyl
+    description: starts disposable Macs, runs commands on them and deletes them
+    files:
+      - .local/bin/revyl
+    install:
+      script:
+        url: https://revyl.com/install.sh
+        bin: ~/.revyl/bin/revyl
+        env:
+          REVYL_INSTALL_DIR: ~/.revyl/bin
+          REVYL_NO_MODIFY_PATH: "1"
+
+  - name: windows-run
+    description: runs one command on a new Windows Server machine and deletes the machine
+    files:
+      - .local/bin/windows-run
+
   - name: gh-download
     description: download files and directories from GitHub repositories
     install:

@@ -157,6 +157,10 @@ The AWS CLI profiles read the Cloudflare account ID at `kv/workspace/r2/account`
 
 The `boat` wrapper reads the Boat API key at `kv/workspace/boat`, field `api_key`, on every call. See [boat.md](boat.md) for creating the key, storing it, and the policy grant.
 
+## Revyl and Modal
+
+The `revyl` wrapper reads the Revyl API key at `kv/workspace/revyl`, field `api_key`, on every call. See [revyl.md](revyl.md). `windows-run` reads the Modal token at `kv/workspace/modal`, fields `token_id` and `token_secret`. See [windows-run.md](windows-run.md). Each document covers creating the key, storing it, and the policy grant.
+
 ## Postplan
 
 `run_after_postplan-credentials.sh` writes Postplan's API key into `~/.postplan/credentials.json` on every chezmoi apply, from `kv/workspace/postplan`, field `api_key`. The script reads the key when it runs. Postplan has no OpenBao credential helper, so this file is the program's own credential store. See [postplan.md](postplan.md) for the file, the policy grant and how to check it.

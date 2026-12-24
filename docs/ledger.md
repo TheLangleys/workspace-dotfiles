@@ -45,5 +45,6 @@ Skate's store (Badger) allows one writer per database at a time. A second concur
 ## Automatic entries
 
 - **Boat.** The `boat` wrapper acquires `boat:sandbox/<id>` after `boat new` and `boat fork`, with `boat delete --yes [--org ...] <id>` as the cleanup. After a successful `boat delete`, it releases the sandbox from whichever ledger holds it. See [boat.md](boat.md).
+- **Revyl.** The `revyl` wrapper acquires `revyl:computer/<id>` before `revyl computer create`, with `revyl computer stop <id>` as the cleanup, and releases it after a successful `revyl computer stop`. See [revyl.md](revyl.md).
 
-Tests: `python3 -m unittest tests.test_ledger tests.test_boat`. The ledger tests use the real `skate` in a temporary store.
+Tests: `python3 -m unittest tests.test_ledger tests.test_boat tests.test_revyl`. The ledger tests use the real `skate` in a temporary store.

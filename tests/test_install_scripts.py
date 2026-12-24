@@ -114,7 +114,7 @@ class InstallScriptsTests(unittest.TestCase):
         result = subprocess.run(["bash", "-n", str(self.script)], text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [line.split()[1] for line in self.script.read_text().splitlines() if line.startswith("install_script ")]
-        self.assertEqual(calls, ["boat"])
+        self.assertEqual(calls, ["boat", "revyl"])
 
     def test_installs_with_args_env_and_no_terminal_then_skips(self):
         self.render([self.entry(args=["~/.local/bin/demo", "it's $HOME"], env={"DEMO_DIR": "~/opt", "N": 3})])
