@@ -25,12 +25,13 @@ from typing import Any
 from urllib.parse import urlparse
 
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+ENV_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MANAGED_PREFIX = "# managed-by: workspace-service "
 
 DEFAULT_SCANDIR = Path.home() / ".local/state/user-services"
 DEFAULT_CADDY_DIR = Path("/etc/caddy/conf.d")
+DEFAULT_CADDYFILE = Path("/etc/caddy/Caddyfile")
 DEFAULT_S6_BIN = Path("/command")
 DEFAULT_CADDY_CHECK_URL = "http://127.0.0.1:80/"
 
@@ -43,12 +44,20 @@ class RuntimeFailure(Exception):
     """Exit code 1: operational failure."""
 
 
+class _Terminated(BaseException):
+    """Raised on SIGTERM during startup so rollback runs cleanly."""
+
+
 def scandir_path() -> Path:
     return Path(os.environ.get("WORKSPACE_SERVICES_DIR", str(DEFAULT_SCANDIR)))
 
 
 def caddy_dir_path() -> Path:
     return Path(os.environ.get("WORKSPACE_SERVICES_CADDY_DIR", str(DEFAULT_CADDY_DIR)))
+
+
+def caddyfile_path() -> Path:
+    return Path(os.environ.get("WORKSPACE_SERVICES_CADDYFILE", str(DEFAULT_CADDYFILE)))
 
 
 def s6_bin_path() -> Path:
@@ -76,9 +85,9 @@ def s6_cmd(tool: str) -> str:
 
 
 def validate_name(value: str, label: str = "service name") -> str:
-    if not NAME_RE.match(value):
+    if not NAME_RE.fullmatch(value):
         raise UsageError(
-            f"invalid {label} '{value}': use 1-63 lowercase letters, digits, or hyphens, starting with a letter or digit"
+            f"invalid {label} {value!r}: use 1-63 lowercase letters, digits, or hyphens, starting with a letter or digit"
         )
     return value
 
@@ -95,8 +104,8 @@ def parse_env_pairs(pairs: list[str]) -> list[tuple[str, str]]:
         if "=" not in raw:
             raise UsageError(f"invalid --env '{raw}': expected KEY=VALUE")
         key, val = raw.split("=", 1)
-        if not ENV_KEY_RE.match(key):
-            raise UsageError(f"invalid environment variable name '{key}'")
+        if not ENV_KEY_RE.fullmatch(key):
+            raise UsageError(f"invalid environment variable name {key!r}")
         parsed.append((key, val))
     return parsed
 
@@ -254,6 +263,15 @@ def stop_service_dir(svc_dir: Path, timeout_sec: float = 5.0) -> None:
             time.sleep(0.05)
 
 
+def ensure_port_free(port: int) -> None:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            pass
+    except OSError:
+        return
+    raise RuntimeFailure(f"port {port} is already in use on 127.0.0.1; choose a free port")
+
+
 def caddy_fragment_path(subdomain: str) -> Path:
     return caddy_dir_path() / f"{subdomain}.caddy"
 
@@ -266,6 +284,31 @@ def is_managed_caddy_file(path: Path, service_name: str) -> bool:
     except (OSError, IndexError):
         return False
     return first_line == f"{MANAGED_PREFIX}{service_name}"
+
+
+def managed_caddy_fragments(service_name: str) -> list[Path]:
+    caddy_dir = caddy_dir_path()
+    if not caddy_dir.is_dir():
+        return []
+    return sorted(p for p in caddy_dir.glob("*.caddy") if is_managed_caddy_file(p, service_name))
+
+
+def validate_caddyfile() -> None:
+    caddyfile = caddyfile_path()
+    caddy_bin = shutil.which("caddy")
+    if not caddy_bin or not caddyfile.is_file():
+        return
+    env = os.environ.copy()
+    env.setdefault("HOSTNAME", workspace_hostname())
+    proc = subprocess.run(
+        [caddy_bin, "adapt", "--config", str(caddyfile), "--adapter", "caddyfile"],
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise RuntimeFailure(f"Caddy rejected the configuration in {caddyfile}: {detail}")
 
 
 def write_caddy_fragment(service_name: str, subdomain: str, port: int) -> Path:
@@ -295,16 +338,20 @@ def write_caddy_fragment(service_name: str, subdomain: str, port: int) -> Path:
     return target
 
 
-def remove_caddy_fragment(service_name: str, meta: dict[str, Any]) -> None:
-    caddy_file = meta.get("caddy_file")
-    if not caddy_file:
-        return
-    path = Path(caddy_file)
-    if path.exists() and is_managed_caddy_file(path, service_name):
+def remove_caddy_fragments(service_name: str, meta: dict[str, Any] | None = None) -> int:
+    candidates: set[Path] = set(managed_caddy_fragments(service_name))
+    if meta and meta.get("caddy_file"):
+        path = Path(meta["caddy_file"])
+        if path.exists() and is_managed_caddy_file(path, service_name):
+            candidates.add(path)
+    removed = 0
+    for path in sorted(candidates):
         try:
             path.unlink()
+            removed += 1
         except OSError as exc:
             print(f"workspace-service: warning: could not remove {path}: {exc}", file=sys.stderr)
+    return removed
 
 
 def check_caddy_route(subdomain: str, timeout_sec: float) -> None:
@@ -318,10 +365,13 @@ def check_caddy_route(subdomain: str, timeout_sec: float) -> None:
     fqdn = f"{subdomain}.{workspace_hostname()}"
     deadline = time.monotonic() + max(timeout_sec, 1.0)
     last_reason = "no response from local Caddy"
-    while time.monotonic() < deadline:
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         conn: http.client.HTTPConnection | None = None
         try:
-            conn = http.client.HTTPConnection(host, port, timeout=1.0)
+            conn = http.client.HTTPConnection(host, port, timeout=max(0.5, remaining))
             conn.request("GET", req_path, headers={"Host": fqdn})
             resp = conn.getresponse()
             resp.read()
@@ -339,7 +389,9 @@ def check_caddy_route(subdomain: str, timeout_sec: float) -> None:
         finally:
             if conn is not None:
                 conn.close()
-        time.sleep(0.25)
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
     raise RuntimeFailure(
         f"Caddy route for {fqdn} did not become ready at {check_url} within {timeout_sec:.1f}s ({last_reason})"
     )
@@ -416,6 +468,8 @@ def ledger_acquire(name: str) -> None:
     if proc.returncode != 0:
         detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
         print(f"workspace-service: ledger: could not record service:{name} in {db}: {detail}", file=sys.stderr)
+    elif proc.stderr.strip():
+        print(proc.stderr.strip(), file=sys.stderr)
 
 
 def ledger_release(name: str) -> None:
@@ -432,11 +486,12 @@ def ledger_release(name: str) -> None:
         print(f"workspace-service: ledger: could not release service:{name}: {detail}", file=sys.stderr)
 
 
-def remove_service_dir(name: str, keep_logs: bool = False) -> None:
+def remove_service_dir(name: str, keep_logs: bool = False) -> bool:
     scandir = scandir_path()
     svc_dir = service_dir_for(name)
-    meta = read_meta(svc_dir)
-    if svc_dir.is_dir():
+    existed = svc_dir.is_dir()
+    meta = read_meta(svc_dir) if existed else None
+    if existed:
         stop_service_dir(svc_dir)
         removing_root = scandir / ".removing"
         removing_root.mkdir(parents=True, exist_ok=True)
@@ -450,9 +505,10 @@ def remove_service_dir(name: str, keep_logs: bool = False) -> None:
                 break
             time.sleep(0.1)
         shutil.rmtree(removing_dir, ignore_errors=True)
-    remove_caddy_fragment(name, meta)
+    removed_fragments = remove_caddy_fragments(name, meta)
     if not keep_logs:
         shutil.rmtree(log_dir_for(name), ignore_errors=True)
+    return existed or removed_fragments > 0
 
 
 def build_record(name: str) -> dict[str, Any]:
@@ -502,6 +558,19 @@ def write_executable(path: Path, content: str) -> None:
     os.chmod(path, 0o755)
 
 
+def fail_with_logs(name: str, svc_dir: Path, exc: Exception, note: str = "") -> RuntimeFailure:
+    (svc_dir / "down").touch()
+    stop_service_dir(svc_dir)
+    time.sleep(0.15)
+    tail = read_log_tail(name, 30)
+    msg = str(exc)
+    if note:
+        msg = f"{msg} ({note})"
+    if tail:
+        msg = f"{msg}\nRecent logs:\n{tail}"
+    return RuntimeFailure(msg)
+
+
 def cmd_up(args: argparse.Namespace) -> int:
     name = validate_name(args.name)
     cmd = list(args.cmd)
@@ -529,11 +598,11 @@ def cmd_up(args: argparse.Namespace) -> int:
     ensure_supervisor_running()
 
     svc_dir = service_dir_for(name)
-    if svc_dir.exists():
-        if not args.replace:
-            raise RuntimeFailure(f"service '{name}' already exists; pass --replace to replace it")
-        remove_service_dir(name)
+    replacing = svc_dir.exists()
+    if replacing and not args.replace:
+        raise RuntimeFailure(f"service '{name}' already exists; pass --replace to replace it")
 
+    # Pre-flight checks that can refuse the request BEFORE removing an existing service on --replace.
     if subdomain is not None:
         target = caddy_fragment_path(subdomain)
         if target.exists() and not is_managed_caddy_file(target, name):
@@ -541,6 +610,19 @@ def cmd_up(args: argparse.Namespace) -> int:
                 f"Caddy fragment {target} already exists and is not managed by workspace-service '{name}'. "
                 "Choose a different --subdomain or remove that fragment first."
             )
+
+    if port is not None:
+        old_meta = read_meta(svc_dir) if replacing else {}
+        old_holds_port = replacing and old_meta.get("port") == port and svstat(svc_dir).get("up")
+        if not old_holds_port:
+            ensure_port_free(port)
+
+    if replacing:
+        remove_service_dir(name)
+        if not args.no_ledger:
+            ledger_release(name)
+        if port is not None:
+            ensure_port_free(port)
 
     scandir = scandir_path()
     log_dir = log_dir_for(name)
@@ -558,6 +640,8 @@ def cmd_up(args: argparse.Namespace) -> int:
         exec_line = f"exec {quoted_cmd}"
 
     run_script = f"#!/bin/sh\nexec 2>&1\ncd {shlex.quote(str(cwd))} || exit 111\n{exec_line}\n"
+    # s6 passes the exited run process's group ID as $4; kill any lingering children in that group.
+    finish_script = '#!/bin/sh\nif [ -n "${4:-}" ]; then\n  kill -s KILL -- "-$4" 2>/dev/null || true\nfi\n'
     log_script = f"#!/bin/sh\nexec {shlex.quote(s6_cmd('s6-log'))} -- n3 s1048576 {shlex.quote(str(log_dir))}\n"
 
     url = f"https://{subdomain}.{workspace_hostname()}" if subdomain else None
@@ -575,34 +659,50 @@ def cmd_up(args: argparse.Namespace) -> int:
         "created_by": os.environ.get("T3CODE_THREAD_ID", ""),
     }
 
-    try:
-        write_executable(staging_dir / "run", run_script)
-        write_executable(staging_dir / "log" / "run", log_script)
-        (staging_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        os.rename(staging_dir, svc_dir)
-    except Exception:
-        shutil.rmtree(staging_dir, ignore_errors=True)
-        raise
+    def _on_sigterm(_signum: int, _frame: Any) -> None:
+        raise _Terminated()
 
-    run_s6("s6-svscanctl", ["-a", str(scandir)], check=True)
-
+    prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+    ledger_recorded = False
     try:
+        try:
+            write_executable(staging_dir / "run", run_script)
+            write_executable(staging_dir / "finish", finish_script)
+            write_executable(staging_dir / "log" / "run", log_script)
+            (staging_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            if not args.no_ledger:
+                ledger_acquire(name)
+                ledger_recorded = True
+            os.rename(staging_dir, svc_dir)
+        except BaseException:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            if ledger_recorded and not svc_dir.exists():
+                ledger_release(name)
+            raise
+
+        run_s6("s6-svscanctl", ["-a", str(scandir)], check=True)
         wait_service_ready(svc_dir, port, args.wait)
         if subdomain is not None and port is not None:
             write_caddy_fragment(name, subdomain, port)
+            validate_caddyfile()
             check_caddy_route(subdomain, max(args.wait, 8.0))
-    except Exception as exc:
+    except BaseException as exc:
         stop_service_dir(svc_dir)
         time.sleep(0.15)
         tail = read_log_tail(name, 30)
         remove_service_dir(name)
+        if ledger_recorded:
+            ledger_release(name)
+        if isinstance(exc, (KeyboardInterrupt, _Terminated)):
+            raise
         msg = str(exc)
+        if replacing:
+            msg = f"{msg} (previous service '{name}' was already removed and cannot be restored)"
         if tail:
             msg = f"{msg}\nRecent logs:\n{tail}"
         raise RuntimeFailure(msg) from exc
-
-    if not args.no_ledger:
-        ledger_acquire(name)
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
 
     record = build_record(name)
     if args.json:
@@ -628,6 +728,7 @@ def require_service(name: str) -> Path:
 
 def cmd_stop(args: argparse.Namespace) -> int:
     svc_dir = require_service(args.name)
+    (svc_dir / "down").touch()
     stop_service_dir(svc_dir)
     if args.json:
         print(json.dumps(build_record(args.name), indent=2))
@@ -640,9 +741,16 @@ def cmd_start(args: argparse.Namespace) -> int:
     svc_dir = require_service(args.name)
     ensure_supervisor_running()
     meta = read_meta(svc_dir)
+    port = meta.get("port")
+    if port is not None and not svstat(svc_dir).get("up"):
+        ensure_port_free(port)
+    (svc_dir / "down").unlink(missing_ok=True)
     run_s6("s6-svdt-clear", [str(svc_dir)])
     run_s6("s6-svc", ["-u", str(svc_dir)], check=True)
-    wait_service_ready(svc_dir, meta.get("port"), args.wait)
+    try:
+        wait_service_ready(svc_dir, port, args.wait)
+    except Exception as exc:
+        raise fail_with_logs(args.name, svc_dir, exc) from exc
     record = build_record(args.name)
     if args.json:
         print(json.dumps(record, indent=2))
@@ -655,10 +763,17 @@ def cmd_restart(args: argparse.Namespace) -> int:
     svc_dir = require_service(args.name)
     ensure_supervisor_running()
     meta = read_meta(svc_dir)
+    port = meta.get("port")
     stop_service_dir(svc_dir)
+    if port is not None:
+        ensure_port_free(port)
+    (svc_dir / "down").unlink(missing_ok=True)
     run_s6("s6-svdt-clear", [str(svc_dir)])
     run_s6("s6-svc", ["-u", str(svc_dir)], check=True)
-    wait_service_ready(svc_dir, meta.get("port"), args.wait)
+    try:
+        wait_service_ready(svc_dir, port, args.wait)
+    except Exception as exc:
+        raise fail_with_logs(args.name, svc_dir, exc) from exc
     record = build_record(args.name)
     if args.json:
         print(json.dumps(record, indent=2))
@@ -669,14 +784,13 @@ def cmd_restart(args: argparse.Namespace) -> int:
 
 def cmd_rm(args: argparse.Namespace) -> int:
     name = validate_name(args.name)
-    svc_dir = service_dir_for(name)
-    if not svc_dir.is_dir():
+    removed_any = remove_service_dir(name, keep_logs=args.keep_logs)
+    if not removed_any:
         if args.missing_ok:
             if not args.no_ledger:
                 ledger_release(name)
             return 0
         raise RuntimeFailure(f"service '{name}' does not exist")
-    remove_service_dir(name, keep_logs=args.keep_logs)
     if not args.no_ledger:
         ledger_release(name)
     print(f"removed {name}")
@@ -685,7 +799,9 @@ def cmd_rm(args: argparse.Namespace) -> int:
 
 def cmd_exists(args: argparse.Namespace) -> int:
     name = validate_name(args.name)
-    return 0 if service_dir_for(name).is_dir() else 1
+    if service_dir_for(name).is_dir() or managed_caddy_fragments(name):
+        return 0
+    return 1
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -775,6 +891,7 @@ def cmd_logs(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    fmt = argparse.RawDescriptionHelpFormatter
     parser = argparse.ArgumentParser(
         prog="workspace-service",
         description=(
@@ -783,73 +900,133 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Examples:\n"
-            "  workspace-service up preview --cwd /workspace/app --port 45171 --caddy -- node server.mjs\n"
+            "  workspace-service up preview --cwd /workspace/app --port 45171 --caddy -- node server.mjs --host 127.0.0.1 --port 45171\n"
             "  workspace-service up worker --cwd /workspace/app -- python3 worker.py\n"
             "  workspace-service list\n"
             "  workspace-service logs preview -n 100\n"
             "  workspace-service rm preview\n\n"
             "Exit codes: 0 success (or service exists), 1 failure (or service missing for exists), 2 invalid usage."
         ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=fmt,
     )
     sub = parser.add_subparsers(dest="subcommand")
 
     p_up = sub.add_parser(
         "up",
         help="create and start a supervised service",
-        description="Create and start a supervised service under user-services, optionally wiring Caddy and ledger.",
+        description=(
+            "Create and start a supervised service under user-services, optionally wiring Caddy and ledger.\n\n"
+            "Notes:\n"
+            "  - The command must listen on IPv4 loopback 127.0.0.1:<port> itself (--port is not passed to CMD).\n"
+            "  - When using --caddy/--subdomain, configure the app to accept the workspace Host header.\n"
+            "  - Services inherit the user-services supervisor's environment and PATH, not the caller's shell;\n"
+            "    pass extra variables explicitly with --env KEY=\"$KEY\".\n"
+            "  - With --replace, a replacement that fails to start does not restore the previous service."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  workspace-service up preview --cwd /workspace/app --port 45171 --caddy -- "
+            "node server.mjs --host 127.0.0.1 --port 45171\n"
+            "  workspace-service up api --cwd /workspace/app --port 8081 --subdomain preview-api -e NODE_ENV=development -- "
+            "uvicorn app:app --host 127.0.0.1 --port 8081"
+        ),
+        formatter_class=fmt,
     )
     p_up.add_argument("name", help="service name (lowercase letters, digits, hyphens)")
     p_up.add_argument("--cwd", default=".", help="working directory for the command (default: current directory)")
     p_up.add_argument("-e", "--env", action="append", default=[], metavar="KEY=VAL", help="extra environment variable")
-    p_up.add_argument("--port", type=int, default=None, help="loopback TCP port to wait on (required with --caddy)")
+    p_up.add_argument("--port", type=int, default=None, help="free IPv4 loopback port to wait on (required with --caddy)")
     p_up.add_argument("--caddy", action="store_true", help="expose http://<name>.{$HOSTNAME} via /etc/caddy/conf.d")
     p_up.add_argument("--subdomain", default=None, help="expose a custom Caddy subdomain (implies --caddy)")
-    p_up.add_argument("--replace", action="store_true", help="replace an existing service with the same name")
+    p_up.add_argument(
+        "--replace",
+        action="store_true",
+        help="replace an existing service with the same name (a failed start does not restore the old service)",
+    )
     p_up.add_argument("--wait", type=float, default=10.0, help="readiness wait timeout in seconds (default: 10)")
     p_up.add_argument("--no-ledger", action="store_true", help="do not record this service in the active ledger")
     p_up.add_argument("--json", action="store_true", help="output JSON")
     p_up.add_argument("cmd", nargs="*", help="command to run after '--'")
     p_up.set_defaults(func=cmd_up)
 
-    p_stop = sub.add_parser("stop", help="stop a service and its process group")
+    p_stop = sub.add_parser(
+        "stop",
+        help="stop a service and its process group",
+        epilog="Example:\n  workspace-service stop preview",
+        formatter_class=fmt,
+    )
     p_stop.add_argument("name", help="service name")
     p_stop.add_argument("--json", action="store_true", help="output JSON")
     p_stop.set_defaults(func=cmd_stop)
 
-    p_start = sub.add_parser("start", help="start a stopped service")
+    p_start = sub.add_parser(
+        "start",
+        help="start a stopped service",
+        epilog="Example:\n  workspace-service start preview",
+        formatter_class=fmt,
+    )
     p_start.add_argument("name", help="service name")
     p_start.add_argument("--wait", type=float, default=10.0, help="readiness wait timeout in seconds (default: 10)")
     p_start.add_argument("--json", action="store_true", help="output JSON")
     p_start.set_defaults(func=cmd_start)
 
-    p_restart = sub.add_parser("restart", help="restart a service cleanly")
+    p_restart = sub.add_parser(
+        "restart",
+        help="restart a service cleanly",
+        epilog="Example:\n  workspace-service restart preview",
+        formatter_class=fmt,
+    )
     p_restart.add_argument("name", help="service name")
     p_restart.add_argument("--wait", type=float, default=10.0, help="readiness wait timeout in seconds (default: 10)")
     p_restart.add_argument("--json", action="store_true", help="output JSON")
     p_restart.set_defaults(func=cmd_restart)
 
-    p_rm = sub.add_parser("rm", help="stop and remove a service, its managed Caddy fragment, and its ledger entry")
+    p_rm = sub.add_parser(
+        "rm",
+        help="stop and remove a service, its managed Caddy fragment, and its ledger entry",
+        epilog="Example:\n  workspace-service rm preview",
+        formatter_class=fmt,
+    )
     p_rm.add_argument("name", help="service name")
     p_rm.add_argument("--missing-ok", action="store_true", help="exit 0 when the service does not exist")
     p_rm.add_argument("--keep-logs", action="store_true", help="keep rotated log files under .logs/<name>")
     p_rm.add_argument("--no-ledger", action="store_true", help="do not release the service from ledger")
     p_rm.set_defaults(func=cmd_rm)
 
-    p_exists = sub.add_parser("exists", help="exit 0 if the service exists, 1 otherwise (for ledger --verify)")
+    p_exists = sub.add_parser(
+        "exists",
+        help="exit 0 if the service or its managed Caddy fragment exists, 1 otherwise (for ledger --verify)",
+        epilog="Example:\n  workspace-service exists preview",
+        formatter_class=fmt,
+    )
     p_exists.add_argument("name", help="service name")
     p_exists.set_defaults(func=cmd_exists)
 
-    p_status = sub.add_parser("status", help="show detailed status for one service")
+    p_status = sub.add_parser(
+        "status",
+        help="show detailed status for one service",
+        epilog="Example:\n  workspace-service status preview --json",
+        formatter_class=fmt,
+    )
     p_status.add_argument("name", help="service name")
     p_status.add_argument("--json", action="store_true", help="output JSON")
     p_status.set_defaults(func=cmd_status)
 
-    p_list = sub.add_parser("list", help="list all supervised user services")
+    p_list = sub.add_parser(
+        "list",
+        help="list all supervised user services",
+        epilog="Example:\n  workspace-service list --json",
+        formatter_class=fmt,
+    )
     p_list.add_argument("--json", action="store_true", help="output JSON")
     p_list.set_defaults(func=cmd_list)
 
-    p_logs = sub.add_parser("logs", help="show or follow rotated service logs")
+    p_logs = sub.add_parser(
+        "logs",
+        help="show or follow rotated service logs",
+        epilog="Example:\n  workspace-service logs preview -n 100 -f",
+        formatter_class=fmt,
+    )
     p_logs.add_argument("name", help="service name")
     p_logs.add_argument("-n", "--lines", type=int, default=50, help="number of recent lines to print (default: 50)")
     p_logs.add_argument("-f", "--follow", action="store_true", help="follow log output")
@@ -874,6 +1051,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+    except _Terminated:
+        return 143
 
 
 if __name__ == "__main__":
