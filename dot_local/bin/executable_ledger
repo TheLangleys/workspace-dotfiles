@@ -14,6 +14,7 @@ lock_file="$store.lock"
 usage() {
   cat <<'EOF'
 usage: ledger [--db DB] acquire KEY (--cleanup CMD | --instructions TEXT)... [--verify CMD] [--replace]
+       ledger [--db DB] scratch [--file] [--dir DIR]
        ledger [--db DB] release [--missing-ok] [--all-dbs] KEY...
        ledger [--db DB] handoff --to DB KEY...
        ledger [--db DB] list [--all] [--json]
@@ -29,6 +30,8 @@ any character outside a-z 0-9 . _ : % - is percent-encoded, as skate cannot stor
 acquire   record a resource. --cleanup is a shell command that removes it and is safe to run twice;
           --instructions is for what a person or agent must do by hand. --verify is a command that
           exits 0 while the resource exists and 1 once it is gone (any other status: unknown).
+scratch   create a scratch directory (or --file for a file) under /tmp (or --dir DIR), record it in the
+          ledger with a literal cleanup command, and print its absolute path.
 release   forget a resource that is gone. Does not clean it up. --all-dbs releases it wherever it is.
 handoff   move resources to another ledger, the one now responsible for them.
 clean     for each resource (all, or the KEYs given): release it if --verify says it is gone, else run
@@ -114,6 +117,15 @@ do_acquire() { # db key replace record
   sk set "$key@$db" "$record" >/dev/null
 }
 
+make_record() { # db key cleanup instructions verify
+  local db=$1 key=$2 cleanup=$3 instructions=$4 verify=$5
+  jq -cn --arg kind "$(tr "[:upper:]" "[:lower:]" <<<"${key%%:*}")" --arg cleanup "$cleanup" --arg instructions "$instructions" \
+    --arg verify "$verify" --arg at "$(now)" --arg by "${T3CODE_THREAD_ID:-}" --arg db "$db" --arg key "$key" '
+    {key: $key, kind: $kind, acquired_at: $at, acquired_by: $by, acquired_in: $db,
+     cleanup: $cleanup, instructions: $instructions, verify: $verify}
+    | with_entries(select(.value != "")) + {handoffs: []}'
+}
+
 cmd_acquire() {
   local key="" cleanup="" instructions="" verify="" replace=false
   while [[ $# -gt 0 ]]; do
@@ -131,12 +143,53 @@ cmd_acquire() {
   check_key "$key"
   [[ -n "$cleanup$instructions" ]] || fail "acquire needs --cleanup or --instructions: how is $key removed?"
   local record
-  record=$(jq -cn --arg kind "$(tr "[:upper:]" "[:lower:]" <<<"${key%%:*}")" --arg cleanup "$cleanup" --arg instructions "$instructions" \
-    --arg verify "$verify" --arg at "$(now)" --arg by "${T3CODE_THREAD_ID:-}" --arg db "$db" --arg key "$key" '
-    {key: $key, kind: $kind, acquired_at: $at, acquired_by: $by, acquired_in: $db,
-     cleanup: $cleanup, instructions: $instructions, verify: $verify}
-    | with_entries(select(.value != "")) + {handoffs: []}')
+  record=$(make_record "$db" "$key" "$cleanup" "$instructions" "$verify")
   with_lock do_acquire "$db" "$key" "$replace" "$record"
+}
+
+cmd_scratch() {
+  local is_file=false parent=/tmp
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --file) is_file=true ;;
+      --dir) [[ $# -ge 2 ]] || fail "scratch: --dir requires a path"; parent=$2; shift ;;
+      --dir=*) parent=${1#--dir=} ;;
+      -h | --help) usage; return 0 ;;
+      *) fail "scratch: unknown argument $1" ;;
+    esac
+    shift
+  done
+  [[ -n "$parent" ]] || fail "scratch: --dir requires a path"
+  check_db "$db"
+  [[ -d "$parent" ]] || fail "scratch: $parent is not a directory"
+  [[ "$parent" == /* ]] || parent="./$parent"
+  parent=$(CDPATH= cd -P -- "$parent" >/dev/null && { pwd -P && printf x; })
+  parent=${parent%$'\nx'}
+  local prefix=${parent%/} kind=dir
+  [[ "$is_file" == true ]] && kind=file
+  check_key "$kind:$prefix/agent.XXXXXXXX"
+  local path qpath key cleanup verify record="" rc=0
+  if [[ "$is_file" == true ]]; then
+    path=$(mktemp "$prefix/agent.XXXXXXXX")
+    qpath=$(printf '%q' "$path")
+    cleanup="rm -f -- $qpath"
+    verify="test -e $qpath"
+  else
+    path=$(mktemp -d "$prefix/agent.XXXXXXXX")
+    qpath=$(printf '%q' "$path")
+    cleanup="rm -rf -- $qpath"
+    verify="test -d $qpath"
+  fi
+  key="$kind:$path"
+  record=$(make_record "$db" "$key" "$cleanup" "" "$verify") || rc=$?
+  if [[ $rc -eq 0 ]]; then
+    with_lock do_acquire "$db" "$key" false "$record" || rc=$?
+  fi
+  if [[ $rc -ne 0 ]]; then
+    rm -rf -- "$path"
+    exit "$rc"
+  fi
+  printf '%s\n' "$path"
 }
 
 do_release() { # db missing_ok all_dbs keys...
@@ -332,6 +385,7 @@ cmd=${1:-}
 [[ $# -gt 0 ]] && shift
 case "$cmd" in
   acquire) check_db "$db"; cmd_acquire "$@" ;;
+  scratch) cmd_scratch "$@" ;;
   release) cmd_release "$@" ;;
   handoff) check_db "$db"; cmd_handoff "$@" ;;
   list) cmd_list "$@" ;;

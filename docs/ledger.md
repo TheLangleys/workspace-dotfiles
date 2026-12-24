@@ -28,6 +28,9 @@ Each ledger is a [Skate](https://github.com/charmbracelet/skate) database in the
 ledger acquire worktree:/workspace/r/worktrees/x --cleanup "git -C /workspace/r worktree remove x" \
   --verify "test -d /workspace/r/worktrees/x || exit 1"
 ledger acquire gh:branch/o/r/feat-x --instructions "Delete branch feat-x once PR #12 merges"
+ledger scratch                   # create /tmp/agent.XXXXXXXX dir, record it, print its path
+ledger scratch --file            # create /tmp/agent.XXXXXXXX file, record it, print its path
+ledger scratch --dir /var/tmp    # place the scratch dir or file under another parent directory
 ledger list                      # this thread's ledger; --all for every ledger, --json for records
 ledger show KEY
 ledger handoff --to task-42 KEY  # another ledger is now responsible for it
@@ -35,6 +38,8 @@ ledger release KEY               # it is gone (removed some other way); does not
 ledger clean [--dry-run] [KEY]   # verify, run cleanups, release what succeeded; exit 1 if anything is left
 ledger dbs                       # ledgers and their entry counts
 ```
+
+`scratch` creates a temporary directory (`mktemp -d`) or file (`--file`, `mktemp`) under `/tmp` (or `--dir DIR`, resolved to its physical absolute path), records `dir:<path>` or `file:<path>` in the active ledger with a literal cleanup command (`rm -rf -- <path>` or `rm -f -- <path>`) and a verify check, and prints the path on stdout. If recording fails, `scratch` removes the path it created before exiting.
 
 `handoff` writes the target before it deletes the source. If it stops halfway, the resource is in both ledgers, never in neither, and a cleanup that is safe to run twice makes that harmless. `acquire` warns when another ledger already holds the key.
 
