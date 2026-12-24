@@ -30,7 +30,7 @@ Update what we maintain as soon as a release is published; the [dependency secur
 
 - npm packages under `@wyrd-company`
 - [mnemonic](https://github.com/danielmarbach/mnemonic) (`@danielmarbach/mnemonic-mcp`), where one of us is a maintainer
-- Homebrew formulas from the `wyrd-company/tools` tap
+- Homebrew formulas for our own tools in the `wyrd-company/tools` tap, but not `envconsul`, which is HashiCorp's
 - Releases taken directly from GitHub repositories owned by `wyrd-company`, `boblangley` or `TheLangleys`
 
 Go by the name a package is published under, not the source repository it claims. Every other dependency still waits.
