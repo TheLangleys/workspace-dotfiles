@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'USAGE'
+Usage: npm-bootstrap <package> <owner/repository> [workflow-file]
+
+Publish a 0.0.0 placeholder if the npm package is new, then add its GitHub
+Actions trusted publisher. Run in a terminal to approve requests in a browser.
+The workflow file is relative to .github/workflows and defaults to release.yml.
+
+Example: npm-bootstrap @example/widget example/widget release.yml
+USAGE
+}
+
+if [[ $# == 1 && ( $1 == -h || $1 == --help ) ]]; then
+  usage
+  exit 0
+fi
+if (( $# < 2 || $# > 3 )); then
+  usage >&2
+  exit 2
+fi
+
+package=$1
+repository=$2
+workflow=${3:-release.yml}
+if [[ ! $package =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$ ]]; then
+  printf 'npm-bootstrap: use an npm package name without a version, such as @example/widget.\n' >&2
+  exit 2
+fi
+if [[ ! $repository =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9._-]+$ || $repository == *.git ]]; then
+  printf 'npm-bootstrap: use a GitHub repository in owner/repository form.\n' >&2
+  exit 2
+fi
+if [[ $workflow == */* || ( $workflow != *.yml && $workflow != *.yaml ) ]]; then
+  printf 'npm-bootstrap: use a workflow filename such as release.yml.\n' >&2
+  exit 2
+fi
+if [[ ! -t 0 || ! -t 1 ]]; then
+  printf 'npm-bootstrap: run this in a terminal, because npm asks for approval.\n' >&2
+  exit 2
+fi
+
+if ! npm_version=$(npm --version) || [[ ! $npm_version =~ ^([0-9]+)\.([0-9]+)\. ]] ||
+  (( BASH_REMATCH[1] < 11 || (BASH_REMATCH[1] == 11 && BASH_REMATCH[2] < 15) )); then
+  printf 'npm-bootstrap: install npm 11.15.0 or later to add a trusted publisher.\n' >&2
+  exit 1
+fi
+
+sign_out() {
+  local signed_out=true
+  # Let Ctrl-C stop npm logout while keeping the exit trap running.
+  trap : HUP INT TERM
+  if [[ -s $NPM_CONFIG_USERCONFIG ]] && ! npm logout >/dev/null 2>&1; then
+    signed_out=false
+  fi
+  trap '' HUP INT TERM
+  rm -rf -- "$folder"
+  if [[ $signed_out == false ]]; then
+    printf 'npm-bootstrap: could not sign out. The npm login session expires within two hours.\n' >&2
+  fi
+}
+
+# Keep the interactive login in a private directory instead of the shared ~/.npmrc.
+folder=$(mktemp -d "${TMPDIR:-/tmp}/npm-bootstrap.XXXXXXXX")
+unset npm_config_userconfig npm_config_registry
+export NPM_CONFIG_USERCONFIG=$folder/npmrc
+export NPM_CONFIG_REGISTRY=${NPM_BOOTSTRAP_REGISTRY:-https://registry.npmjs.org/}
+trap sign_out EXIT
+mkdir "$folder/package"
+cd "$folder/package"
+
+exists() {
+  npm view "$package" name --prefer-online >"$folder/view" 2>&1
+}
+
+npm login
+username=$(npm whoami)
+printf 'Signed in to npm as %s.\n' "$username" >&2
+
+if exists; then
+  printf '%s already exists, so no placeholder is needed.\n' "$package" >&2
+elif ! grep -q '^npm error code E404$' "$folder/view"; then
+  cat "$folder/view" >&2
+  exit 1
+else
+  cat >package.json <<JSON
+{
+  "name": "$package",
+  "version": "0.0.0",
+  "description": "Placeholder. The first release will replace it.",
+  "repository": { "type": "git", "url": "git+https://github.com/$repository.git" }
+}
+JSON
+  printf '# %s\n\nThis version is an empty placeholder. The first release will replace it. See https://github.com/%s.\n' "$package" "$repository" >README.md
+  npm publish --access public
+  printf 'Waiting for npm to list the package...\n' >&2
+  for ((attempt = 1; ; attempt++)); do
+    if exists; then
+      break
+    fi
+    if (( attempt == 60 )); then
+      cat "$folder/view" >&2
+      printf 'npm-bootstrap: npm has not listed %s yet. Run this command again when it appears.\n' "$package" >&2
+      exit 1
+    fi
+    sleep 2
+  done
+fi
+
+if ! npm trust github "$package" --file="$workflow" --repository="$repository" --allow-publish --yes; then
+  printf 'npm-bootstrap: could not add the trusted publisher. See https://www.npmjs.com/package/%s/access\n' "$package" >&2
+  exit 1
+fi
+printf 'Done. The trusted publisher expires in two days unless a release uses it.\n' >&2

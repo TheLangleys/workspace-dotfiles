@@ -189,6 +189,12 @@ class ToolsTests(unittest.TestCase):
         self.assertEqual({path for path in managed if path.startswith(".local/bin/") or path == ".claude/cc"}, expected)
         self.assertEqual(tomllib.loads((REPO / ".chezmoiexternal.toml").read_text()), {})
 
+    def test_chezmoi_installs_npm_bootstrap_as_an_executable(self):
+        command = self.home / ".local/bin/npm-bootstrap"
+        self.chezmoi("apply", "--parent-dirs", str(command))
+        result = subprocess.run([str(command), "--help"], text=True, capture_output=True, timeout=10, check=True, env=self.env)
+        self.assertIn("Usage: npm-bootstrap", result.stdout)
+
     def test_workspace_tools_command_lists_the_manifest(self):
         command = self.home / ".local/bin/workspace-tools"
         self.chezmoi("apply", "--parent-dirs", str(command))

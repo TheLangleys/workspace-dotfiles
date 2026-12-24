@@ -127,6 +127,11 @@ tools:
       brew:
         formula: nats
 
+  - name: npm-bootstrap
+    description: publish an initial npm placeholder and add its GitHub Actions trusted publisher
+    files:
+      - .local/bin/npm-bootstrap
+
   - name: ntfy
     description: simple HTTP-based pub-sub notification service
     install:
