@@ -468,6 +468,7 @@ class WorkspaceServiceTests(unittest.TestCase):
         self.assertEqual(failed_start.returncode, 1)
         self.assertIn("missing-config-flag", failed_start.stderr)
         self.assertEqual(json.loads(self.run_cli("status", "flaky", "--json").stdout)["state"], "down")
+        self.assertTrue((self.scandir / "flaky" / "down").is_file())
 
         flag.write_text("ok", encoding="utf-8")
         self.run_cli("start", "flaky")
@@ -476,9 +477,10 @@ class WorkspaceServiceTests(unittest.TestCase):
         self.assertEqual(failed_restart.returncode, 1)
         self.assertIn("missing-config-flag", failed_restart.stderr)
         self.assertEqual(json.loads(self.run_cli("status", "flaky", "--json").stdout)["state"], "down")
+        self.assertTrue((self.scandir / "flaky" / "down").is_file())
         self.run_cli("rm", "--no-ledger", "flaky")
 
-        # Occupied port refused by both start and restart (and restart writes `down`).
+        # Occupied port refused by both start and restart (and restart writes `down` even if absent).
         p_busy = free_port()
         self.run_cli(
             "up",
@@ -505,6 +507,7 @@ class WorkspaceServiceTests(unittest.TestCase):
             start_busy = self.run_cli("start", "port-svc", check=False)
             self.assertEqual(start_busy.returncode, 1)
             self.assertIn("already in use", start_busy.stderr)
+            (self.scandir / "port-svc" / "down").unlink(missing_ok=True)
             restart_busy = self.run_cli("restart", "port-svc", check=False)
             self.assertEqual(restart_busy.returncode, 1)
             self.assertIn("already in use", restart_busy.stderr)
@@ -661,25 +664,69 @@ class WorkspaceServiceTests(unittest.TestCase):
         )
         self.run_cli("rm", "--no-ledger", "sameport")
 
-        # Concurrent up calls for the same name leave exactly one winner running.
-        cmd_race = [
-            str(self.bin_dir / "workspace-service"),
-            "up",
-            "race-svc",
-            "--cwd",
-            str(self.workdir),
-            "--no-ledger",
-            "--",
-            "sleep",
-            "60",
-        ]
-        with (
-            subprocess.Popen(cmd_race, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p1,
-            subprocess.Popen(cmd_race, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p2,
-        ):
-            p1.communicate(timeout=15)
-            p2.communicate(timeout=15)
-            self.assertEqual(sorted([p1.returncode, p2.returncode]), [0, 1])
+        # --replace --port P when old un-ported service is running and an unrelated process holds P
+        # must refuse and restore the old running service.
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        try:
+            other_port = blocker.getsockname()[1]
+            self.run_cli("up", "keep-alive", "--cwd", str(self.workdir), "--no-ledger", "--", "sleep", "60")
+            refused_port = self.run_cli(
+                "up",
+                "keep-alive",
+                "--replace",
+                "--cwd",
+                str(self.workdir),
+                "--port",
+                str(other_port),
+                "--no-ledger",
+                "--",
+                "sleep",
+                "60",
+                check=False,
+            )
+            self.assertEqual(refused_port.returncode, 1)
+            self.assertIn("already in use", refused_port.stderr)
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                if json.loads(self.run_cli("status", "keep-alive", "--json").stdout)["up"]:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(json.loads(self.run_cli("status", "keep-alive", "--json").stdout)["up"])
+        finally:
+            blocker.close()
+        self.run_cli("rm", "--no-ledger", "keep-alive")
+
+        # Deterministic rename-collision test: a competing `up` completes right before os.rename;
+        # the loser must exit 1 with `already exists` and leave the winner running.
+        wrapper = (
+            "import importlib.machinery, importlib.util, os, subprocess, sys\n"
+            "loader = importlib.machinery.SourceFileLoader('ws', sys.argv[1])\n"
+            "spec = importlib.util.spec_from_loader('ws', loader)\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "loader.exec_module(mod)\n"
+            "real_rename = os.rename\n"
+            "fired = False\n"
+            "def racing_rename(src, dst):\n"
+            "    global fired\n"
+            "    if not fired:\n"
+            "        fired = True\n"
+            "        subprocess.run([sys.argv[1], 'up', 'race-svc', '--cwd', sys.argv[2], '--no-ledger', '--', 'sleep', '60'], check=True)\n"
+            "    return real_rename(src, dst)\n"
+            "os.rename = racing_rename\n"
+            "raise SystemExit(mod.main(['up', 'race-svc', '--cwd', sys.argv[2], '--no-ledger', '--', 'sleep', '60']))\n"
+        )
+        race_res = subprocess.run(
+            [sys.executable, "-c", wrapper, str(self.bin_dir / "workspace-service"), str(self.workdir)],
+            env=self.env,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+        self.assertEqual(race_res.returncode, 1)
+        self.assertIn("already exists", race_res.stderr)
         self.assertTrue(json.loads(self.run_cli("status", "race-svc", "--json").stdout)["up"])
         self.run_cli("rm", "--no-ledger", "race-svc")
 

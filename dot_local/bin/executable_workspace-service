@@ -611,16 +611,19 @@ def cmd_up(args: argparse.Namespace) -> int:
                 "Choose a different --subdomain or remove that fragment first."
             )
 
-    if port is not None:
-        old_meta = read_meta(svc_dir) if replacing else {}
-        old_holds_port = replacing and old_meta.get("port") in (port, None) and svstat(svc_dir).get("up")
-        if not old_holds_port:
-            ensure_port_free(port)
-
     if replacing:
-        remove_service_dir(name)
+        was_up = svstat(svc_dir).get("up")
+        stop_service_dir(svc_dir)
         if port is not None:
-            ensure_port_free(port)
+            try:
+                ensure_port_free(port)
+            except RuntimeFailure:
+                if was_up:
+                    run_s6("s6-svc", ["-u", str(svc_dir)])
+                raise
+        remove_service_dir(name)
+    elif port is not None:
+        ensure_port_free(port)
 
     scandir = scandir_path()
     log_dir = log_dir_for(name)
