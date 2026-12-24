@@ -1,0 +1,880 @@
+#!/usr/bin/env python3
+"""Manage long-lived user services under the workspace's vscode-owned s6-svscan supervisor.
+
+Services run outside T3 Code's process tree, so dev servers and workspace-hosted sites outlive
+T3 threads and turns. See docs/workspace-service.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from typing import Any
+from urllib.parse import urlparse
+
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+MANAGED_PREFIX = "# managed-by: workspace-service "
+
+DEFAULT_SCANDIR = Path.home() / ".local/state/user-services"
+DEFAULT_CADDY_DIR = Path("/etc/caddy/conf.d")
+DEFAULT_S6_BIN = Path("/command")
+DEFAULT_CADDY_CHECK_URL = "http://127.0.0.1:80/"
+
+
+class UsageError(Exception):
+    """Exit code 2: invalid user input or CLI arguments."""
+
+
+class RuntimeFailure(Exception):
+    """Exit code 1: operational failure."""
+
+
+def scandir_path() -> Path:
+    return Path(os.environ.get("WORKSPACE_SERVICES_DIR", str(DEFAULT_SCANDIR)))
+
+
+def caddy_dir_path() -> Path:
+    return Path(os.environ.get("WORKSPACE_SERVICES_CADDY_DIR", str(DEFAULT_CADDY_DIR)))
+
+
+def s6_bin_path() -> Path:
+    return Path(os.environ.get("WORKSPACE_SERVICES_S6_BIN", str(DEFAULT_S6_BIN)))
+
+
+def workspace_hostname() -> str:
+    return os.environ.get("WORKSPACE_SERVICES_HOSTNAME") or os.environ.get("HOSTNAME") or socket.gethostname()
+
+
+def caddy_check_url() -> str:
+    if "WORKSPACE_SERVICES_CADDY_CHECK_URL" in os.environ:
+        return os.environ["WORKSPACE_SERVICES_CADDY_CHECK_URL"]
+    return DEFAULT_CADDY_CHECK_URL
+
+
+def s6_cmd(tool: str) -> str:
+    candidate = s6_bin_path() / tool
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    found = shutil.which(tool)
+    if found:
+        return found
+    raise RuntimeFailure(f"required s6 tool '{tool}' was not found in {s6_bin_path()} or PATH")
+
+
+def validate_name(value: str, label: str = "service name") -> str:
+    if not NAME_RE.match(value):
+        raise UsageError(
+            f"invalid {label} '{value}': use 1-63 lowercase letters, digits, or hyphens, starting with a letter or digit"
+        )
+    return value
+
+
+def validate_port(value: int) -> int:
+    if value < 1 or value > 65535:
+        raise UsageError(f"invalid port {value}: must be between 1 and 65535")
+    return value
+
+
+def parse_env_pairs(pairs: list[str]) -> list[tuple[str, str]]:
+    parsed: list[tuple[str, str]] = []
+    for raw in pairs:
+        if "=" not in raw:
+            raise UsageError(f"invalid --env '{raw}': expected KEY=VALUE")
+        key, val = raw.split("=", 1)
+        if not ENV_KEY_RE.match(key):
+            raise UsageError(f"invalid environment variable name '{key}'")
+        parsed.append((key, val))
+    return parsed
+
+
+def service_dir_for(name: str) -> Path:
+    return scandir_path() / name
+
+
+def log_dir_for(name: str) -> Path:
+    return scandir_path() / ".logs" / name
+
+
+def log_file_for(name: str) -> Path:
+    return log_dir_for(name) / "current"
+
+
+def run_s6(tool: str, args: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run([s6_cmd(tool), *args], text=True, capture_output=True)
+    if check and proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        raise RuntimeFailure(f"{tool} {' '.join(args)} failed: {detail}")
+    return proc
+
+
+def ensure_supervisor_running() -> None:
+    scandir = scandir_path()
+    control = scandir / ".s6-svscan" / "control"
+    if not control.exists():
+        raise RuntimeFailure(
+            f"user-services supervisor is not running on {scandir}. "
+            "Run `sudo ansible-sync` (or check `/run/service/user-services`) and retry."
+        )
+    proc = run_s6("s6-svscanctl", ["-a", str(scandir)])
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"exit {proc.returncode}"
+        raise RuntimeFailure(
+            f"user-services supervisor on {scandir} did not answer ({detail}). "
+            "Check `/run/service/user-services` or run `sudo ansible-sync`."
+        )
+
+
+def svok(svc_dir: Path) -> bool:
+    if not svc_dir.is_dir():
+        return False
+    return run_s6("s6-svok", [str(svc_dir)]).returncode == 0
+
+
+def svstat(svc_dir: Path) -> dict[str, Any]:
+    if not svok(svc_dir):
+        return {
+            "supervised": False,
+            "state": "unsupervised",
+            "up": False,
+            "wantedup": False,
+            "pid": None,
+            "pgid": None,
+            "uptime_seconds": None,
+            "exitcode": None,
+            "signal": None,
+        }
+    proc = run_s6(
+        "s6-svstat",
+        ["-o", "up,wantedup,pid,pgid,updownfor,exitcode,signal", str(svc_dir)],
+        check=True,
+    )
+    parts = proc.stdout.strip().split()
+    if len(parts) < 7:
+        raise RuntimeFailure(f"unexpected s6-svstat output for {svc_dir}: {proc.stdout!r}")
+    up = parts[0] == "true"
+    wantedup = parts[1] == "true"
+    pid = int(parts[2]) if parts[2].isdigit() and int(parts[2]) > 0 else None
+    pgid = int(parts[3]) if parts[3].isdigit() and int(parts[3]) > 0 else None
+    updownfor = int(parts[4]) if parts[4].lstrip("-").isdigit() else None
+    exitcode = int(parts[5]) if parts[5].lstrip("-").isdigit() and int(parts[5]) >= 0 else None
+    sig = None if parts[6] == "NA" else parts[6]
+    return {
+        "supervised": True,
+        "state": "up" if up else "down",
+        "up": up,
+        "wantedup": wantedup,
+        "pid": pid,
+        "pgid": pgid,
+        "uptime_seconds": updownfor if up else None,
+        "down_seconds": None if up else updownfor,
+        "exitcode": exitcode,
+        "signal": sig,
+    }
+
+
+def death_count(svc_dir: Path) -> int:
+    proc = run_s6("s6-svdt", [str(svc_dir)])
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return 0
+    return len(proc.stdout.strip().splitlines())
+
+
+def read_meta(svc_dir: Path) -> dict[str, Any]:
+    meta_path = svc_dir / "meta.json"
+    if not meta_path.is_file():
+        return {"name": svc_dir.name}
+    try:
+        return json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"name": svc_dir.name}
+
+
+def read_log_tail(name: str, lines: int = 30) -> str:
+    path = log_file_for(name)
+    if not path.is_file():
+        return ""
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(content[-lines:])
+
+
+def pgid_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def stop_service_dir(svc_dir: Path, timeout_sec: float = 5.0) -> None:
+    if not svok(svc_dir):
+        return
+    stat = svstat(svc_dir)
+    pgid = stat.get("pgid")
+    run_s6("s6-svc", ["-d", str(svc_dir)])
+    if pgid and pgid != os.getpgrp():
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + timeout_sec
+    run_s6("s6-svwait", ["-D", "-t", str(int(timeout_sec * 1000)), str(svc_dir)])
+    if pgid and pgid != os.getpgrp():
+        while time.monotonic() < deadline and pgid_alive(pgid):
+            time.sleep(0.1)
+        if pgid_alive(pgid):
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    if svstat(svc_dir).get("up"):
+        run_s6("s6-svc", ["-k", str(svc_dir)])
+        run_s6("s6-svwait", ["-D", "-t", "2000", str(svc_dir)])
+    if pgid and pgid != os.getpgrp():
+        kill_deadline = time.monotonic() + 2.0
+        while time.monotonic() < kill_deadline and pgid_alive(pgid):
+            time.sleep(0.05)
+
+
+def caddy_fragment_path(subdomain: str) -> Path:
+    return caddy_dir_path() / f"{subdomain}.caddy"
+
+
+def is_managed_caddy_file(path: Path, service_name: str) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        first_line = path.read_text(encoding="utf-8").splitlines()[0]
+    except (OSError, IndexError):
+        return False
+    return first_line == f"{MANAGED_PREFIX}{service_name}"
+
+
+def write_caddy_fragment(service_name: str, subdomain: str, port: int) -> Path:
+    caddy_dir = caddy_dir_path()
+    if not caddy_dir.is_dir():
+        raise RuntimeFailure(f"Caddy fragment directory {caddy_dir} does not exist")
+    target = caddy_fragment_path(subdomain)
+    if target.exists() and not is_managed_caddy_file(target, service_name):
+        raise RuntimeFailure(
+            f"Caddy fragment {target} already exists and is not managed by workspace-service '{service_name}'. "
+            "Choose a different --subdomain or remove that fragment first."
+        )
+    body = (
+        f"{MANAGED_PREFIX}{service_name}\n"
+        f"http://{subdomain}.{{$HOSTNAME}} {{\n"
+        f"\treverse_proxy 127.0.0.1:{port}\n"
+        f"}}\n"
+    )
+    tmp = caddy_dir / f".{subdomain}.caddy.{os.getpid()}.tmp"
+    try:
+        tmp.write_text(body, encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeFailure(f"could not write Caddy fragment {target}: {exc}") from exc
+    return target
+
+
+def remove_caddy_fragment(service_name: str, meta: dict[str, Any]) -> None:
+    caddy_file = meta.get("caddy_file")
+    if not caddy_file:
+        return
+    path = Path(caddy_file)
+    if path.exists() and is_managed_caddy_file(path, service_name):
+        try:
+            path.unlink()
+        except OSError as exc:
+            print(f"workspace-service: warning: could not remove {path}: {exc}", file=sys.stderr)
+
+
+def check_caddy_route(subdomain: str, timeout_sec: float) -> None:
+    check_url = caddy_check_url().strip()
+    if not check_url:
+        return
+    parsed = urlparse(check_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    req_path = parsed.path or "/"
+    fqdn = f"{subdomain}.{workspace_hostname()}"
+    deadline = time.monotonic() + max(timeout_sec, 1.0)
+    last_reason = "no response from local Caddy"
+    while time.monotonic() < deadline:
+        conn: http.client.HTTPConnection | None = None
+        try:
+            conn = http.client.HTTPConnection(host, port, timeout=1.0)
+            conn.request("GET", req_path, headers={"Host": fqdn})
+            resp = conn.getresponse()
+            resp.read()
+            location = resp.getheader("Location") or ""
+            via = resp.getheader("Via") or ""
+            # Local Caddy returns 308 -> https://<host>/ for unmatched hosts, and 502 if upstream is down.
+            is_unmatched = resp.status == 308 and location.startswith(f"https://{fqdn}")
+            if not is_unmatched and resp.status != 502:
+                return
+            if "Caddy" in via and resp.status != 502:
+                return
+            last_reason = f"HTTP {resp.status}" + (f" (Location: {location})" if location else "")
+        except OSError as exc:
+            last_reason = str(exc)
+        finally:
+            if conn is not None:
+                conn.close()
+        time.sleep(0.25)
+    raise RuntimeFailure(
+        f"Caddy route for {fqdn} did not become ready at {check_url} within {timeout_sec:.1f}s ({last_reason})"
+    )
+
+
+def wait_port(port: int, svc_dir: Path, timeout_sec: float) -> None:
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return
+        except OSError:
+            pass
+        if death_count(svc_dir) >= 2:
+            raise RuntimeFailure(f"service '{svc_dir.name}' exited repeatedly before listening on 127.0.0.1:{port}")
+        time.sleep(0.15)
+    raise RuntimeFailure(f"service '{svc_dir.name}' did not listen on 127.0.0.1:{port} within {timeout_sec:.1f}s")
+
+
+def wait_service_ready(svc_dir: Path, port: int | None, wait_sec: float) -> dict[str, Any]:
+    svok_deadline = time.monotonic() + max(5.0, wait_sec)
+    while time.monotonic() < svok_deadline:
+        if svok(svc_dir):
+            break
+        time.sleep(0.1)
+    if not svok(svc_dir):
+        raise RuntimeFailure(f"supervisor did not pick up '{svc_dir.name}' within 5s")
+
+    up_deadline = time.monotonic() + max(3.0, wait_sec)
+    while time.monotonic() < up_deadline:
+        st = svstat(svc_dir)
+        if st["up"] and st["pid"]:
+            break
+        if death_count(svc_dir) >= 2:
+            raise RuntimeFailure(f"service '{svc_dir.name}' exited immediately on startup")
+        time.sleep(0.1)
+
+    if wait_sec > 0:
+        if port is not None:
+            wait_port(port, svc_dir, wait_sec)
+        else:
+            time.sleep(min(0.5, wait_sec))
+            st = svstat(svc_dir)
+            if not st["up"] or death_count(svc_dir) > 0:
+                raise RuntimeFailure(f"service '{svc_dir.name}' exited immediately after start")
+
+    return svstat(svc_dir)
+
+
+def ledger_acquire(name: str) -> None:
+    ledger_bin = shutil.which("ledger")
+    if not ledger_bin:
+        return
+    db = os.environ.get("LEDGER_DB") or os.environ.get("T3CODE_THREAD_ID") or ""
+    if not db:
+        print(
+            f"workspace-service: ledger: no LEDGER_DB or T3CODE_THREAD_ID; record service:{name} yourself",
+            file=sys.stderr,
+        )
+        return
+    cmd = [
+        ledger_bin,
+        "--db",
+        db,
+        "acquire",
+        f"service:{name}",
+        "--replace",
+        "--cleanup",
+        f"workspace-service rm --missing-ok {name}",
+        "--verify",
+        f"workspace-service exists {name}",
+    ]
+    proc = subprocess.run(cmd, text=True, capture_output=True)
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        print(f"workspace-service: ledger: could not record service:{name} in {db}: {detail}", file=sys.stderr)
+
+
+def ledger_release(name: str) -> None:
+    ledger_bin = shutil.which("ledger")
+    if not ledger_bin:
+        return
+    proc = subprocess.run(
+        [ledger_bin, "release", "--missing-ok", "--all-dbs", f"service:{name}"],
+        text=True,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}"
+        print(f"workspace-service: ledger: could not release service:{name}: {detail}", file=sys.stderr)
+
+
+def remove_service_dir(name: str, keep_logs: bool = False) -> None:
+    scandir = scandir_path()
+    svc_dir = service_dir_for(name)
+    meta = read_meta(svc_dir)
+    if svc_dir.is_dir():
+        stop_service_dir(svc_dir)
+        removing_root = scandir / ".removing"
+        removing_root.mkdir(parents=True, exist_ok=True)
+        removing_dir = removing_root / f"{name}-{os.getpid()}-{int(time.time() * 1000)}"
+        os.rename(svc_dir, removing_dir)
+        if (scandir / ".s6-svscan" / "control").exists():
+            run_s6("s6-svscanctl", ["-an", str(scandir)])
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if not svok(removing_dir) and not svok(removing_dir / "log"):
+                break
+            time.sleep(0.1)
+        shutil.rmtree(removing_dir, ignore_errors=True)
+    remove_caddy_fragment(name, meta)
+    if not keep_logs:
+        shutil.rmtree(log_dir_for(name), ignore_errors=True)
+
+
+def build_record(name: str) -> dict[str, Any]:
+    svc_dir = service_dir_for(name)
+    meta = read_meta(svc_dir)
+    stat = svstat(svc_dir)
+    return {
+        "name": name,
+        "state": stat["state"],
+        "up": stat["up"],
+        "wantedup": stat["wantedup"],
+        "pid": stat["pid"],
+        "pgid": stat["pgid"],
+        "uptime_seconds": stat["uptime_seconds"],
+        "exitcode": stat["exitcode"],
+        "signal": stat["signal"],
+        "cwd": meta.get("cwd"),
+        "cmd": meta.get("cmd"),
+        "env_keys": meta.get("env_keys", []),
+        "port": meta.get("port"),
+        "caddy_subdomain": meta.get("caddy_subdomain"),
+        "caddy_file": meta.get("caddy_file"),
+        "url": meta.get("url"),
+        "log_file": str(log_file_for(name)),
+        "created_at": meta.get("created_at"),
+        "created_by": meta.get("created_by"),
+    }
+
+
+def format_duration(seconds: int | None) -> str:
+    if seconds is None:
+        return "-"
+    if seconds < 60:
+        return f"{seconds}s"
+    mins, secs = divmod(seconds, 60)
+    if mins < 60:
+        return f"{mins}m{secs}s"
+    hours, mins = divmod(mins, 60)
+    if hours < 24:
+        return f"{hours}h{mins}m"
+    days, hours = divmod(hours, 24)
+    return f"{days}d{hours}h"
+
+
+def write_executable(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    os.chmod(path, 0o755)
+
+
+def cmd_up(args: argparse.Namespace) -> int:
+    name = validate_name(args.name)
+    cmd = list(args.cmd)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        raise UsageError("up requires a command after '--', e.g. workspace-service up web --port 3000 -- node server.js")
+
+    cwd = Path(args.cwd).resolve()
+    if not cwd.is_dir():
+        raise UsageError(f"--cwd '{args.cwd}' is not an existing directory")
+
+    port = validate_port(args.port) if args.port is not None else None
+    subdomain: str | None = None
+    if args.subdomain is not None:
+        subdomain = validate_name(args.subdomain, "subdomain")
+    elif args.caddy:
+        subdomain = name
+    if subdomain is not None and port is None:
+        raise UsageError("--caddy and --subdomain require --port PORT")
+    if args.wait < 0:
+        raise UsageError("--wait must be 0 or greater")
+
+    env_pairs = parse_env_pairs(args.env)
+    ensure_supervisor_running()
+
+    svc_dir = service_dir_for(name)
+    if svc_dir.exists():
+        if not args.replace:
+            raise RuntimeFailure(f"service '{name}' already exists; pass --replace to replace it")
+        remove_service_dir(name)
+
+    if subdomain is not None:
+        target = caddy_fragment_path(subdomain)
+        if target.exists() and not is_managed_caddy_file(target, name):
+            raise RuntimeFailure(
+                f"Caddy fragment {target} already exists and is not managed by workspace-service '{name}'. "
+                "Choose a different --subdomain or remove that fragment first."
+            )
+
+    scandir = scandir_path()
+    log_dir = log_dir_for(name)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    staging_root = scandir / ".staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    staging_dir = staging_root / f"{name}-{os.getpid()}-{int(time.time() * 1000)}"
+    (staging_dir / "log").mkdir(parents=True)
+
+    quoted_cmd = " ".join(shlex.quote(arg) for arg in cmd)
+    if env_pairs:
+        quoted_env = " ".join(shlex.quote(f"{k}={v}") for k, v in env_pairs)
+        exec_line = f"exec env {quoted_env} {quoted_cmd}"
+    else:
+        exec_line = f"exec {quoted_cmd}"
+
+    run_script = f"#!/bin/sh\nexec 2>&1\ncd {shlex.quote(str(cwd))} || exit 111\n{exec_line}\n"
+    log_script = f"#!/bin/sh\nexec {shlex.quote(s6_cmd('s6-log'))} -- n3 s1048576 {shlex.quote(str(log_dir))}\n"
+
+    url = f"https://{subdomain}.{workspace_hostname()}" if subdomain else None
+    caddy_file = str(caddy_fragment_path(subdomain)) if subdomain else None
+    meta = {
+        "name": name,
+        "cwd": str(cwd),
+        "cmd": cmd,
+        "env_keys": [k for k, _ in env_pairs],
+        "port": port,
+        "caddy_subdomain": subdomain,
+        "caddy_file": caddy_file,
+        "url": url,
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "created_by": os.environ.get("T3CODE_THREAD_ID", ""),
+    }
+
+    try:
+        write_executable(staging_dir / "run", run_script)
+        write_executable(staging_dir / "log" / "run", log_script)
+        (staging_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        os.rename(staging_dir, svc_dir)
+    except Exception:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+    run_s6("s6-svscanctl", ["-a", str(scandir)], check=True)
+
+    try:
+        wait_service_ready(svc_dir, port, args.wait)
+        if subdomain is not None and port is not None:
+            write_caddy_fragment(name, subdomain, port)
+            check_caddy_route(subdomain, max(args.wait, 8.0))
+    except Exception as exc:
+        stop_service_dir(svc_dir)
+        time.sleep(0.15)
+        tail = read_log_tail(name, 30)
+        remove_service_dir(name)
+        msg = str(exc)
+        if tail:
+            msg = f"{msg}\nRecent logs:\n{tail}"
+        raise RuntimeFailure(msg) from exc
+
+    if not args.no_ledger:
+        ledger_acquire(name)
+
+    record = build_record(name)
+    if args.json:
+        print(json.dumps(record, indent=2))
+    else:
+        parts = [f"name={record['name']}", f"state={record['state']}", f"pid={record['pid']}"]
+        if record["port"]:
+            parts.append(f"port={record['port']}")
+        if record["url"]:
+            parts.append(f"url={record['url']}")
+        parts.append(f"log={record['log_file']}")
+        print(" ".join(parts))
+    return 0
+
+
+def require_service(name: str) -> Path:
+    validate_name(name)
+    svc_dir = service_dir_for(name)
+    if not svc_dir.is_dir():
+        raise RuntimeFailure(f"service '{name}' does not exist")
+    return svc_dir
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    svc_dir = require_service(args.name)
+    stop_service_dir(svc_dir)
+    if args.json:
+        print(json.dumps(build_record(args.name), indent=2))
+    else:
+        print(f"stopped {args.name}")
+    return 0
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    svc_dir = require_service(args.name)
+    ensure_supervisor_running()
+    meta = read_meta(svc_dir)
+    run_s6("s6-svdt-clear", [str(svc_dir)])
+    run_s6("s6-svc", ["-u", str(svc_dir)], check=True)
+    wait_service_ready(svc_dir, meta.get("port"), args.wait)
+    record = build_record(args.name)
+    if args.json:
+        print(json.dumps(record, indent=2))
+    else:
+        print(f"started {args.name} pid={record['pid']}")
+    return 0
+
+
+def cmd_restart(args: argparse.Namespace) -> int:
+    svc_dir = require_service(args.name)
+    ensure_supervisor_running()
+    meta = read_meta(svc_dir)
+    stop_service_dir(svc_dir)
+    run_s6("s6-svdt-clear", [str(svc_dir)])
+    run_s6("s6-svc", ["-u", str(svc_dir)], check=True)
+    wait_service_ready(svc_dir, meta.get("port"), args.wait)
+    record = build_record(args.name)
+    if args.json:
+        print(json.dumps(record, indent=2))
+    else:
+        print(f"restarted {args.name} pid={record['pid']}")
+    return 0
+
+
+def cmd_rm(args: argparse.Namespace) -> int:
+    name = validate_name(args.name)
+    svc_dir = service_dir_for(name)
+    if not svc_dir.is_dir():
+        if args.missing_ok:
+            if not args.no_ledger:
+                ledger_release(name)
+            return 0
+        raise RuntimeFailure(f"service '{name}' does not exist")
+    remove_service_dir(name, keep_logs=args.keep_logs)
+    if not args.no_ledger:
+        ledger_release(name)
+    print(f"removed {name}")
+    return 0
+
+
+def cmd_exists(args: argparse.Namespace) -> int:
+    name = validate_name(args.name)
+    return 0 if service_dir_for(name).is_dir() else 1
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    require_service(args.name)
+    record = build_record(args.name)
+    if args.json:
+        print(json.dumps(record, indent=2))
+        return 0
+    print(f"name: {record['name']}")
+    print(f"state: {record['state']}")
+    print(f"pid: {record['pid'] if record['pid'] is not None else '-'}")
+    print(f"pgid: {record['pgid'] if record['pgid'] is not None else '-'}")
+    print(f"uptime: {format_duration(record['uptime_seconds'])}")
+    if record["exitcode"] is not None:
+        print(f"last_exit: {record['exitcode']}")
+    if record["signal"]:
+        print(f"last_signal: {record['signal']}")
+    if record["cwd"]:
+        print(f"cwd: {record['cwd']}")
+    if record["cmd"]:
+        print(f"cmd: {' '.join(shlex.quote(c) for c in record['cmd'])}")
+    if record["port"]:
+        print(f"port: {record['port']}")
+    if record["url"]:
+        print(f"url: {record['url']}")
+    if record["caddy_file"]:
+        print(f"caddy: {record['caddy_file']}")
+    print(f"log: {record['log_file']}")
+    return 0
+
+
+def list_service_names() -> list[str]:
+    scandir = scandir_path()
+    if not scandir.is_dir():
+        return []
+    names = [
+        entry.name
+        for entry in scandir.iterdir()
+        if entry.is_dir() and not entry.name.startswith(".") and (entry / "run").exists()
+    ]
+    return sorted(names)
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    records = [build_record(name) for name in list_service_names()]
+    if args.json:
+        print(json.dumps(records, indent=2))
+        return 0
+    if not records:
+        return 0
+    rows = [
+        [
+            r["name"],
+            r["state"],
+            str(r["pid"]) if r["pid"] is not None else "-",
+            format_duration(r["uptime_seconds"]),
+            str(r["port"]) if r["port"] is not None else "-",
+            r["url"] or "-",
+        ]
+        for r in records
+    ]
+    headers = ["NAME", "STATE", "PID", "UPTIME", "PORT", "URL"]
+    widths = [max(len(headers[i]), *(len(row[i]) for row in rows)) for i in range(len(headers))]
+    fmt = "  ".join(f"{{:<{w}}}" for w in widths)
+    print(fmt.format(*headers).rstrip())
+    for row in rows:
+        print(fmt.format(*row).rstrip())
+    return 0
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    require_service(args.name)
+    if args.lines < 0:
+        raise UsageError("--lines must be 0 or greater")
+    path = log_file_for(args.name)
+    if args.follow:
+        proc = subprocess.run(["tail", "-n", str(args.lines), "-F", str(path)])
+        return proc.returncode
+    if not path.is_file():
+        return 0
+    content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if args.lines == 0:
+        return 0
+    for line in content[-args.lines :]:
+        print(line)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="workspace-service",
+        description=(
+            "Run and manage long-lived services under the workspace's user-services s6 supervisor, "
+            "outside T3 Code's process tree."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  workspace-service up preview --cwd /workspace/app --port 45171 --caddy -- node server.mjs\n"
+            "  workspace-service up worker --cwd /workspace/app -- python3 worker.py\n"
+            "  workspace-service list\n"
+            "  workspace-service logs preview -n 100\n"
+            "  workspace-service rm preview\n\n"
+            "Exit codes: 0 success (or service exists), 1 failure (or service missing for exists), 2 invalid usage."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="subcommand")
+
+    p_up = sub.add_parser(
+        "up",
+        help="create and start a supervised service",
+        description="Create and start a supervised service under user-services, optionally wiring Caddy and ledger.",
+    )
+    p_up.add_argument("name", help="service name (lowercase letters, digits, hyphens)")
+    p_up.add_argument("--cwd", default=".", help="working directory for the command (default: current directory)")
+    p_up.add_argument("-e", "--env", action="append", default=[], metavar="KEY=VAL", help="extra environment variable")
+    p_up.add_argument("--port", type=int, default=None, help="loopback TCP port to wait on (required with --caddy)")
+    p_up.add_argument("--caddy", action="store_true", help="expose http://<name>.{$HOSTNAME} via /etc/caddy/conf.d")
+    p_up.add_argument("--subdomain", default=None, help="expose a custom Caddy subdomain (implies --caddy)")
+    p_up.add_argument("--replace", action="store_true", help="replace an existing service with the same name")
+    p_up.add_argument("--wait", type=float, default=10.0, help="readiness wait timeout in seconds (default: 10)")
+    p_up.add_argument("--no-ledger", action="store_true", help="do not record this service in the active ledger")
+    p_up.add_argument("--json", action="store_true", help="output JSON")
+    p_up.add_argument("cmd", nargs="*", help="command to run after '--'")
+    p_up.set_defaults(func=cmd_up)
+
+    p_stop = sub.add_parser("stop", help="stop a service and its process group")
+    p_stop.add_argument("name", help="service name")
+    p_stop.add_argument("--json", action="store_true", help="output JSON")
+    p_stop.set_defaults(func=cmd_stop)
+
+    p_start = sub.add_parser("start", help="start a stopped service")
+    p_start.add_argument("name", help="service name")
+    p_start.add_argument("--wait", type=float, default=10.0, help="readiness wait timeout in seconds (default: 10)")
+    p_start.add_argument("--json", action="store_true", help="output JSON")
+    p_start.set_defaults(func=cmd_start)
+
+    p_restart = sub.add_parser("restart", help="restart a service cleanly")
+    p_restart.add_argument("name", help="service name")
+    p_restart.add_argument("--wait", type=float, default=10.0, help="readiness wait timeout in seconds (default: 10)")
+    p_restart.add_argument("--json", action="store_true", help="output JSON")
+    p_restart.set_defaults(func=cmd_restart)
+
+    p_rm = sub.add_parser("rm", help="stop and remove a service, its managed Caddy fragment, and its ledger entry")
+    p_rm.add_argument("name", help="service name")
+    p_rm.add_argument("--missing-ok", action="store_true", help="exit 0 when the service does not exist")
+    p_rm.add_argument("--keep-logs", action="store_true", help="keep rotated log files under .logs/<name>")
+    p_rm.add_argument("--no-ledger", action="store_true", help="do not release the service from ledger")
+    p_rm.set_defaults(func=cmd_rm)
+
+    p_exists = sub.add_parser("exists", help="exit 0 if the service exists, 1 otherwise (for ledger --verify)")
+    p_exists.add_argument("name", help="service name")
+    p_exists.set_defaults(func=cmd_exists)
+
+    p_status = sub.add_parser("status", help="show detailed status for one service")
+    p_status.add_argument("name", help="service name")
+    p_status.add_argument("--json", action="store_true", help="output JSON")
+    p_status.set_defaults(func=cmd_status)
+
+    p_list = sub.add_parser("list", help="list all supervised user services")
+    p_list.add_argument("--json", action="store_true", help="output JSON")
+    p_list.set_defaults(func=cmd_list)
+
+    p_logs = sub.add_parser("logs", help="show or follow rotated service logs")
+    p_logs.add_argument("name", help="service name")
+    p_logs.add_argument("-n", "--lines", type=int, default=50, help="number of recent lines to print (default: 50)")
+    p_logs.add_argument("-f", "--follow", action="store_true", help="follow log output")
+    p_logs.set_defaults(func=cmd_logs)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "func", None):
+        parser.print_usage(sys.stderr)
+        return 2
+    try:
+        return args.func(args)
+    except UsageError as exc:
+        print(f"workspace-service: {exc}", file=sys.stderr)
+        return 2
+    except RuntimeFailure as exc:
+        print(f"workspace-service: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

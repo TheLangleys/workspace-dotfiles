@@ -110,5 +110,6 @@ Important skills:
 - `agent-browser`: a native Rust CLI that gives an AI agent a browser it can drive one command at a time. See `agent-browser skills`
 - `docker`: Some workspaces have docker installed. If `docker` is available, but the engine isn't running, start the S6-overlay service.
 - `pnpm`: The preferred package manager for node.
+- `workspace-service`: run any dev server, preview app or background process that must outlive a T3 turn or thread under the workspace's `user-services` supervisor (`workspace-service --help`; see the `reporting` skill's workspace-site reference for Caddy-hosted pages). Do not launch long-lived servers from inside a T3 thread shell, where thread teardown kills them.
 - `kanban-md`: A KANBAN system in an agent-friendly CLI. See `task-planning` skill.
 </core-instructions>

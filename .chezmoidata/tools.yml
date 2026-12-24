@@ -379,6 +379,11 @@ tools:
     files:
       - .local/bin/pushover
 
+  - name: workspace-service
+    description: run long-lived servers and hosted sites under the workspace user-services supervisor, outside T3 Code threads
+    files:
+      - .local/bin/workspace-service
+
   - name: workspace-tools
     description: List the workspace's declared tools and what they do
     files:
