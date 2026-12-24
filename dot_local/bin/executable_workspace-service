@@ -280,7 +280,7 @@ def is_managed_caddy_file(path: Path, service_name: str) -> bool:
     if not path.is_file():
         return False
     try:
-        first_line = path.read_text(encoding="utf-8").splitlines()[0]
+        first_line = path.read_text(encoding="utf-8", errors="replace").splitlines()[0]
     except (OSError, IndexError):
         return False
     return first_line == f"{MANAGED_PREFIX}{service_name}"
@@ -613,14 +613,12 @@ def cmd_up(args: argparse.Namespace) -> int:
 
     if port is not None:
         old_meta = read_meta(svc_dir) if replacing else {}
-        old_holds_port = replacing and old_meta.get("port") == port and svstat(svc_dir).get("up")
+        old_holds_port = replacing and old_meta.get("port") in (port, None) and svstat(svc_dir).get("up")
         if not old_holds_port:
             ensure_port_free(port)
 
     if replacing:
         remove_service_dir(name)
-        if not args.no_ledger:
-            ledger_release(name)
         if port is not None:
             ensure_port_free(port)
 
@@ -663,6 +661,7 @@ def cmd_up(args: argparse.Namespace) -> int:
         raise _Terminated()
 
     prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+    prev_sigint = signal.getsignal(signal.SIGINT)
     ledger_recorded = False
     try:
         try:
@@ -670,39 +669,54 @@ def cmd_up(args: argparse.Namespace) -> int:
             write_executable(staging_dir / "finish", finish_script)
             write_executable(staging_dir / "log" / "run", log_script)
             (staging_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            os.rename(staging_dir, svc_dir)
+        except OSError as exc:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            if svc_dir.exists():
+                raise RuntimeFailure(f"service '{name}' already exists; pass --replace to replace it") from exc
+            raise RuntimeFailure(f"could not create service '{name}': {exc}") from exc
+        except BaseException:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
+
+        # We now own svc_dir. Release any stale ledger entry for this name (from a prior owner or
+        # container rebuild) before recording ours and notifying s6-svscan.
+        try:
+            ledger_release(name)
             if not args.no_ledger:
                 ledger_acquire(name)
                 ledger_recorded = True
-            os.rename(staging_dir, svc_dir)
-        except BaseException:
-            shutil.rmtree(staging_dir, ignore_errors=True)
-            if ledger_recorded and not svc_dir.exists():
-                ledger_release(name)
-            raise
 
-        run_s6("s6-svscanctl", ["-a", str(scandir)], check=True)
-        wait_service_ready(svc_dir, port, args.wait)
-        if subdomain is not None and port is not None:
-            write_caddy_fragment(name, subdomain, port)
-            validate_caddyfile()
-            check_caddy_route(subdomain, max(args.wait, 8.0))
-    except BaseException as exc:
-        stop_service_dir(svc_dir)
-        time.sleep(0.15)
-        tail = read_log_tail(name, 30)
-        remove_service_dir(name)
-        if ledger_recorded:
-            ledger_release(name)
-        if isinstance(exc, (KeyboardInterrupt, _Terminated)):
-            raise
-        msg = str(exc)
-        if replacing:
-            msg = f"{msg} (previous service '{name}' was already removed and cannot be restored)"
-        if tail:
-            msg = f"{msg}\nRecent logs:\n{tail}"
-        raise RuntimeFailure(msg) from exc
+            run_s6("s6-svscanctl", ["-a", str(scandir)], check=True)
+            wait_service_ready(svc_dir, port, args.wait)
+            if subdomain is not None and port is not None:
+                write_caddy_fragment(name, subdomain, port)
+                validate_caddyfile()
+                check_caddy_route(subdomain, max(args.wait, 8.0))
+        except BaseException as exc:
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            stop_service_dir(svc_dir)
+            time.sleep(0.15)
+            tail = read_log_tail(name, 30)
+            remove_service_dir(name)
+            if ledger_recorded:
+                ledger_release(name)
+            if isinstance(exc, (KeyboardInterrupt, _Terminated)):
+                msg = f"workspace-service: startup of '{name}' interrupted and rolled back"
+                if tail:
+                    msg = f"{msg}\nRecent logs:\n{tail}"
+                print(msg, file=sys.stderr)
+                raise
+            msg = str(exc)
+            if replacing:
+                msg = f"{msg} (previous service '{name}' was already removed and cannot be restored)"
+            if tail:
+                msg = f"{msg}\nRecent logs:\n{tail}"
+            raise RuntimeFailure(msg) from exc
     finally:
         signal.signal(signal.SIGTERM, prev_sigterm)
+        signal.signal(signal.SIGINT, prev_sigint)
 
     record = build_record(name)
     if args.json:
@@ -766,7 +780,11 @@ def cmd_restart(args: argparse.Namespace) -> int:
     port = meta.get("port")
     stop_service_dir(svc_dir)
     if port is not None:
-        ensure_port_free(port)
+        try:
+            ensure_port_free(port)
+        except RuntimeFailure:
+            (svc_dir / "down").touch()
+            raise
     (svc_dir / "down").unlink(missing_ok=True)
     run_s6("s6-svdt-clear", [str(svc_dir)])
     run_s6("s6-svc", ["-u", str(svc_dir)], check=True)

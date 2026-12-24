@@ -432,7 +432,10 @@ class WorkspaceServiceTests(unittest.TestCase):
         self.run_cli("rm", "--no-ledger", "slow-app")
 
     def test_orphaned_caddy_fragment_after_rebuild_and_failed_start_logs(self) -> None:
-        # Simulate container rebuild: service dir gone, managed Caddy fragment still on disk.
+        # Simulate container rebuild: service dir gone, managed Caddy fragment still on disk,
+        # and a non-UTF-8 hand-written fragment must not break scanning.
+        non_utf8 = self.caddy_dir / "latin1.caddy"
+        non_utf8.write_bytes(b"# caf\xe9\n")
         orphan_frag = self.caddy_dir / "rebuilt-site.caddy"
         orphan_frag.write_text(
             "# managed-by: workspace-service rebuilt-site\n"
@@ -443,8 +446,9 @@ class WorkspaceServiceTests(unittest.TestCase):
         self.run_cli("rm", "--no-ledger", "rebuilt-site")
         self.assertFalse(orphan_frag.exists())
         self.assertEqual(self.run_cli("exists", "rebuilt-site", check=False).returncode, 1)
+        non_utf8.unlink()
 
-        # Failed start stops service and prints log tail.
+        # Failed start and failed restart both stop the service, keep it down, and print log tail.
         flag = self.workdir / "allow-run"
         flag.write_text("ok", encoding="utf-8")
         self.run_cli(
@@ -464,7 +468,50 @@ class WorkspaceServiceTests(unittest.TestCase):
         self.assertEqual(failed_start.returncode, 1)
         self.assertIn("missing-config-flag", failed_start.stderr)
         self.assertEqual(json.loads(self.run_cli("status", "flaky", "--json").stdout)["state"], "down")
+
+        flag.write_text("ok", encoding="utf-8")
+        self.run_cli("start", "flaky")
+        flag.unlink()
+        failed_restart = self.run_cli("restart", "flaky", "--wait", "1", check=False)
+        self.assertEqual(failed_restart.returncode, 1)
+        self.assertIn("missing-config-flag", failed_restart.stderr)
+        self.assertEqual(json.loads(self.run_cli("status", "flaky", "--json").stdout)["state"], "down")
         self.run_cli("rm", "--no-ledger", "flaky")
+
+        # Occupied port refused by both start and restart (and restart writes `down`).
+        p_busy = free_port()
+        self.run_cli(
+            "up",
+            "port-svc",
+            "--cwd",
+            str(self.workdir),
+            "--port",
+            str(p_busy),
+            "--no-ledger",
+            "--",
+            sys.executable,
+            "-m",
+            "http.server",
+            str(p_busy),
+            "--bind",
+            "127.0.0.1",
+        )
+        self.run_cli("stop", "port-svc")
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        blocker.bind(("127.0.0.1", p_busy))
+        blocker.listen(1)
+        try:
+            start_busy = self.run_cli("start", "port-svc", check=False)
+            self.assertEqual(start_busy.returncode, 1)
+            self.assertIn("already in use", start_busy.stderr)
+            restart_busy = self.run_cli("restart", "port-svc", check=False)
+            self.assertEqual(restart_busy.returncode, 1)
+            self.assertIn("already in use", restart_busy.stderr)
+            self.assertTrue((self.scandir / "port-svc" / "down").is_file())
+        finally:
+            blocker.close()
+        self.run_cli("rm", "--no-ledger", "port-svc")
 
     def test_replace_preserves_on_preflight_refusal_switches_ledger_and_validates(self) -> None:
         # Start service in thread A, verify unmanaged collision during --replace preserves old service.
@@ -499,7 +546,13 @@ class WorkspaceServiceTests(unittest.TestCase):
         self.assertIn("not managed by workspace-service", refused.stderr)
         self.assertTrue(json.loads(self.run_cli("status", "worker", "--json", env=env_a).stdout)["up"])
 
-        # Replacing from thread B releases thread A's ledger entry so A's clean does not kill B's service.
+        # Duplicate name without --replace is refused.
+        dup = self.run_cli("up", "worker", "--cwd", str(self.workdir), "--", "sleep", "60", check=False, env=env_a)
+        self.assertEqual(dup.returncode, 1)
+        self.assertIn("already exists", dup.stderr)
+
+        # Replacing from thread B releases thread A's ledger entry and passes --env to the service.
+        env_out = self.workdir / "env.out"
         replaced = self.run_cli(
             "up",
             "worker",
@@ -507,20 +560,130 @@ class WorkspaceServiceTests(unittest.TestCase):
             "--cwd",
             str(self.workdir),
             "-e",
-            "SAMPLE_VAR=hello",
+            "SAMPLE_VAR=hello-env",
             "--json",
             "--",
-            "sleep",
-            "60",
+            "/bin/sh",
+            "-c",
+            f'printf "%s" "$SAMPLE_VAR" > {env_out}; exec sleep 60',
             env=env_b,
         )
         self.assertEqual(json.loads(replaced.stdout)["env_keys"], ["SAMPLE_VAR"])
+        self.assertEqual(env_out.read_text(encoding="utf-8"), "hello-env")
         if shutil.which("skate"):
             subprocess.run([str(self.bin_dir / "ledger"), "clean"], env=env_a, check=True, capture_output=True)
             self.assertEqual(self.run_cli("exists", "worker", check=False, env=env_b).returncode, 0)
-        self.run_cli("rm", "worker", env=env_b)
 
-        # SIGTERM during up rolls back cleanly.
+            # --replace --no-ledger also releases thread B's ledger entry so B's clean keeps the service.
+            self.run_cli("up", "worker", "--replace", "--no-ledger", "--cwd", str(self.workdir), "--", "sleep", "60", env=env_b)
+            subprocess.run([str(self.bin_dir / "ledger"), "clean"], env=env_b, check=True, capture_output=True)
+            self.assertEqual(self.run_cli("exists", "worker", check=False, env=env_b).returncode, 0)
+        self.run_cli("rm", "--no-ledger", "worker", env=env_b)
+
+        # Reusing a name after simulated rebuild releases the stale owner's ledger entry.
+        if shutil.which("skate"):
+            self.run_cli("up", "reused", "--cwd", str(self.workdir), "--", "sleep", "60", env=env_a)
+            # Clear state dir (simulating rebuild) while leaving thread A's ledger entry intact.
+            self._stop_svscan()
+            shutil.rmtree(self.scandir / "reused")
+            self._start_svscan()
+            self.run_cli("up", "reused", "--cwd", str(self.workdir), "--", "sleep", "60", env=env_b)
+            subprocess.run([str(self.bin_dir / "ledger"), "clean"], env=env_a, check=True, capture_output=True)
+            self.assertEqual(self.run_cli("exists", "reused", check=False, env=env_b).returncode, 0)
+            self.run_cli("rm", "reused", env=env_b)
+
+        # --replace reuses the service's own port, both with and without an earlier --port, and --subdomain works.
+        p_same = free_port()
+        self.run_cli(
+            "up",
+            "sameport",
+            "--cwd",
+            str(self.workdir),
+            "--no-ledger",
+            "--",
+            sys.executable,
+            "-m",
+            "http.server",
+            str(p_same),
+            "--bind",
+            "127.0.0.1",
+        )
+        # Wait briefly until the un-ported server is actually listening on p_same.
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", p_same), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        rec_sub = json.loads(
+            self.run_cli(
+                "up",
+                "sameport",
+                "--replace",
+                "--cwd",
+                str(self.workdir),
+                "--port",
+                str(p_same),
+                "--subdomain",
+                "custom-sub",
+                "--no-ledger",
+                "--json",
+                "--",
+                sys.executable,
+                "-m",
+                "http.server",
+                str(p_same),
+                "--bind",
+                "127.0.0.1",
+            ).stdout
+        )
+        self.assertEqual(rec_sub["url"], f"https://custom-sub.{self.hostname}")
+        # Second same-port replace (now with recorded port).
+        self.run_cli(
+            "up",
+            "sameport",
+            "--replace",
+            "--cwd",
+            str(self.workdir),
+            "--port",
+            str(p_same),
+            "--subdomain",
+            "custom-sub",
+            "--no-ledger",
+            "--",
+            sys.executable,
+            "-m",
+            "http.server",
+            str(p_same),
+            "--bind",
+            "127.0.0.1",
+        )
+        self.run_cli("rm", "--no-ledger", "sameport")
+
+        # Concurrent up calls for the same name leave exactly one winner running.
+        cmd_race = [
+            str(self.bin_dir / "workspace-service"),
+            "up",
+            "race-svc",
+            "--cwd",
+            str(self.workdir),
+            "--no-ledger",
+            "--",
+            "sleep",
+            "60",
+        ]
+        with (
+            subprocess.Popen(cmd_race, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p1,
+            subprocess.Popen(cmd_race, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as p2,
+        ):
+            p1.communicate(timeout=15)
+            p2.communicate(timeout=15)
+            self.assertEqual(sorted([p1.returncode, p2.returncode]), [0, 1])
+        self.assertTrue(json.loads(self.run_cli("status", "race-svc", "--json").stdout)["up"])
+        self.run_cli("rm", "--no-ledger", "race-svc")
+
+        # SIGTERM during up rolls back cleanly and prints diagnostic logs.
         p_unused = free_port()
         with subprocess.Popen(
             [
@@ -534,8 +697,9 @@ class WorkspaceServiceTests(unittest.TestCase):
                 "--wait",
                 "10",
                 "--",
-                "sleep",
-                "60",
+                "/bin/sh",
+                "-c",
+                "echo waiting-before-sigterm; exec sleep 60",
             ],
             env=self.env,
             stdout=subprocess.PIPE,
@@ -544,8 +708,10 @@ class WorkspaceServiceTests(unittest.TestCase):
         ) as proc:
             time.sleep(0.6)
             proc.send_signal(signal.SIGTERM)
-            proc.communicate(timeout=10)
+            _, err = proc.communicate(timeout=10)
             self.assertEqual(proc.returncode, 143)
+            self.assertIn("interrupted and rolled back", err)
+            self.assertIn("waiting-before-sigterm", err)
         self.assertEqual(self.run_cli("exists", "interrupted", check=False).returncode, 1)
 
         # Name validation rejects trailing newline and traversal; --caddy requires --port.
