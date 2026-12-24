@@ -26,7 +26,7 @@ The GitHub Apps agents act as come from workspace-ansible's map keyed by organis
 
 ## Dependency updates release cooldown
 
-This repository may update [mnemonic](https://github.com/danielmarbach/mnemonic) (`@danielmarbach/mnemonic-mcp`) and tools from GitHub repositories owned by `wyrd-company`, `boblangley`, or `TheLangleys` as soon as a release is published. This is an explicit exception to the 3-day release cooldown in the [dependency security standard](https://github.com/wyrd-company/skills/blob/main/standards/references/dependency-security.md). Every other dependency still waits.
+Update [mnemonic](https://github.com/danielmarbach/mnemonic) (`@danielmarbach/mnemonic-mcp`), where one of us is a maintainer, and tools from GitHub repositories owned by `wyrd-company`, `boblangley`, or `TheLangleys` as soon as a release is published. We maintain them, so the [dependency security standard](https://github.com/wyrd-company/skills/blob/main/standards/references/dependency-security.md) exempts them from the 3-day release cooldown. Every other dependency still waits.
 
 ## Git identity (operators)
 
