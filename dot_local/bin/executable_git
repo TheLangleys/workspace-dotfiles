@@ -10,6 +10,7 @@
 #      thread's agent, in the repositories of the GitHub owner the token's `commit-as-bot` grant names.
 #   4. Neither: commit creation and pushes stop, in terminals as well as T3 threads.
 #      Everything else (including fetch, clone and tags) passes through.
+# T3 Code's server can write snapshot objects with its own identity through `commit-tree`.
 #
 # Identity = user.name, user.email (chosen by the GitHub owner of `origin`) and core.sshCommand
 # selecting the operator's key in the forwarded ssh-agent. See `git operator --help` for the
@@ -318,6 +319,23 @@ thread_file() { # thread_file <directory> <thread id>; ids may contain `/`, `:` 
   printf '%s/%s' "$1" "$id"
 }
 
+t3_server_snapshot() {
+  [ "$sub" = commit-tree ] || return 1
+  [ -z "${T3CODE_THREAD_ID+x}${OPERATOR+x}" ] || return 1
+  [ "${GIT_AUTHOR_NAME:-}" = "T3 Code" ] && [ "${GIT_COMMITTER_NAME:-}" = "T3 Code" ] || return 1
+  local email=t3code@users.noreply.github.com
+  [ "${GIT_AUTHOR_EMAIL:-}" = "$email" ] && [ "${GIT_COMMITTER_EMAIL:-}" = "$email" ] || return 1
+
+  local parent_exe parent_arg0 parent_mode
+  parent_exe=$(/usr/bin/readlink -- "/proc/$PPID/exe" 2>/dev/null) || return 1
+  [[ "$parent_exe" =~ ^"$HOME"/\.t3/runtime/versions/[^/]+/t3$ ]] || return 1
+  # Linux exposes argv as NUL-terminated fields, including arguments containing whitespace.
+  {
+    IFS= read -r -d '' parent_arg0 && IFS= read -r -d '' parent_mode
+  } 2>/dev/null <"/proc/$PPID/cmdline" || return 1
+  [[ "$parent_mode" = serve || "$parent_mode" = __process-launcher ]]
+}
+
 registered=""
 if [ -n "${T3CODE_THREAD_ID:-}" ] && [ -r "$(thread_file "$registry_dir" "$T3CODE_THREAD_ID")" ]; then
   read -r registered <"$(thread_file "$registry_dir" "$T3CODE_THREAD_ID")" || true
@@ -406,7 +424,7 @@ if [ -n "$requested_operator" ]; then
   operator=$requested_operator
 elif [ -n "$registered" ]; then
   operator=$registered
-elif needs_identity; then
+elif needs_identity && ! t3_server_snapshot; then
   if [ -n "${T3CODE_THREAD_ID:-}" ] && [ -r "$(thread_file "$bots_dir" "$T3CODE_THREAD_ID")" ]; then run_as_bot; fi
   ask_message
   exit 1

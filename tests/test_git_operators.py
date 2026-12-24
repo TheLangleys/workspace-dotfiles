@@ -5,6 +5,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,6 +13,12 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 # Resolve before placing the shim on the test PATH.
 REAL_GIT = subprocess.check_output(["git", "--exec-path"], text=True).strip() + "/git"
+T3_SNAPSHOT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "T3 Code",
+    "GIT_AUTHOR_EMAIL": "t3code@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "T3 Code",
+    "GIT_COMMITTER_EMAIL": "t3code@users.noreply.github.com",
+}
 
 
 class GitOperatorTests(unittest.TestCase):
@@ -218,6 +225,77 @@ class GitOperatorTests(unittest.TestCase):
         for command in commands:
             with self.subTest(command=command):
                 self.assert_requires_operator(*command)
+
+    def test_t3_snapshot_identity_alone_does_not_authorize_commit_tree(self):
+        for thread in (False, True):
+            with self.subTest(thread=thread):
+                self.assert_requires_operator(
+                    "commit-tree", "HEAD^{tree}", "-m", "blocked",
+                    thread=thread, settings=T3_SNAPSHOT_IDENTITY,
+                )
+
+    @unittest.skipUnless(sys.platform == "linux", "T3 parent detection uses Linux /proc")
+    def test_t3_server_can_only_write_snapshots_with_its_synthetic_identity(self):
+        # Use a native parent so /proc sees its actual executable and the mode as argv[1].
+        bash = shutil.which("bash")
+        runtime = self.home / ".t3/runtime/versions/test/t3"
+        runtime.parent.mkdir(parents=True)
+        shutil.copy2(bash, runtime)
+        other_t3 = self.bin / "t3"
+        shutil.copy2(bash, other_t3)
+        for mode in ("serve", "__process-launcher", "other"):
+            (self.root / mode).write_text('"$@"\nexit $?\n')
+
+        def invoke(parent, mode, *args, shell=False, **settings):
+            command = [str(self.bin / "git"), "-C", str(self.repo), *args]
+            if shell:
+                # Keep a shell between the runtime and Git until Git exits.
+                command = [bash, "-c", '"$@"\nexit $?', "bash", *command]
+            return subprocess.run(
+                [str(parent), mode, *command],
+                cwd=self.root, env={**self.env, **T3_SNAPSHOT_IDENTITY, **settings},
+                text=True, capture_output=True, timeout=10,
+            )
+
+        objects = self.root / "snapshot-objects"
+        objects.mkdir()
+        object_env = {
+            "GIT_OBJECT_DIRECTORY": str(objects),
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(self.repo / ".git/objects"),
+        }
+        head = self.run_git("rev-parse", "HEAD", check=True).stdout.strip()
+        snapshot = ("commit-tree", "HEAD^{tree}", "-m", "snapshot")
+        for mode in ("serve", "__process-launcher"):
+            with self.subTest(mode=mode):
+                result = invoke(runtime, mode, *snapshot, **object_env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                oid = result.stdout.strip()
+                self.assertNotEqual(self.run_git("cat-file", "-e", oid).returncode, 0)
+                commit = self.run_git("cat-file", "commit", oid, settings=object_env, check=True).stdout
+                self.assertIn("\nauthor T3 Code <t3code@users.noreply.github.com> ", commit)
+                self.assertIn("\ncommitter T3 Code <t3code@users.noreply.github.com> ", commit)
+                self.assertTrue(commit.endswith("\n\nsnapshot\n"))
+
+        blocked = (
+            invoke(other_t3, "serve", *snapshot),
+            invoke(runtime, "other", *snapshot),
+            invoke(runtime, "serve", *snapshot, shell=True),
+            invoke(runtime, "serve", "commit", "--allow-empty", "-m", "blocked"),
+            invoke(runtime, "serve", "push", "--dry-run", "origin", "HEAD"),
+            invoke(runtime, "serve", *snapshot, T3CODE_THREAD_ID=""),
+            invoke(runtime, "serve", *snapshot, T3CODE_THREAD_ID="test-thread"),
+            invoke(runtime, "serve", *snapshot, OPERATOR=""),
+        )
+        for result in blocked:
+            with self.subTest(command=result.args):
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("operator", result.stderr)
+        for key in T3_SNAPSHOT_IDENTITY:
+            with self.subTest(identity=key):
+                result = invoke(runtime, "serve", *snapshot, **{key: "other"})
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("operator", result.stderr)
+        self.assertEqual(self.run_git("rev-parse", "HEAD", check=True).stdout.strip(), head)
 
     def test_pushes_require_operator_for_every_transport_and_plumbing(self):
         for command in ("push", "send-pack"):
