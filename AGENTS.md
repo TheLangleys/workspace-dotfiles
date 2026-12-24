@@ -24,6 +24,10 @@ Forks add data in `.chezmoidata/zz-fork/*.yml` and operator notes in `.includes/
 
 The GitHub Apps agents act as come from workspace-ansible's map keyed by organisation, rendered to `/etc/gh-vault-agent-app-token/config.yml`. `~/.config/gh-vault-agent-app-token/config.yml` links to it, and each harness's "Your `gh` identity" instruction is rendered from it. See `docs/vault.md`.
 
+## Dependency updates release cooldown
+
+This repository may update [mnemonic](https://github.com/danielmarbach/mnemonic) (`@danielmarbach/mnemonic-mcp`) and tools from GitHub repositories owned by `wyrd-company`, `boblangley`, or `TheLangleys` as soon as a release is published. This is an explicit exception to the 3-day release cooldown in the [dependency security standard](https://github.com/wyrd-company/skills/blob/main/standards/references/dependency-security.md). Every other dependency still waits.
+
 ## Git identity (operators)
 
 Devcontainers are shared by several humans. Agent commits and pushes name the operator who asked for the work, so that operators get credit for it. Work that no person started may carry the agent's bot instead, when an operator's Kynes token grants it. Operators are declared in `.chezmoidata/operators.yml` (a fork overrides them in `.chezmoidata/zz-fork/`); `run_onchange_after_git-operators.sh.tmpl` renders a `git-<handle>` wrapper, an operator env file and the GitHub .pub for each.
