@@ -1,7 +1,5 @@
 # yaml-language-server: $schema=../.chezmoitemplates/tools.schema.json
 brew_taps:
-  - name: anomalyco/tap
-    trusted: true
   - name: antopolskiy/tap
     trusted: true
   - name: charmbracelet/tap
