@@ -328,6 +328,20 @@ class ToolsTests(unittest.TestCase):
         self.assertEqual((self.home / ".npm-packages").read_text(), "")
         self.assertFalse(self.log.exists(), "removing the last package must leave an empty list for npm-bins")
 
+    def test_a_formula_newer_than_the_last_brew_update_is_installed(self):
+        """A formula published today is unknown to brew until an update, which can fail part-way and still refresh the tap."""
+        brew = self.bin / "brew"
+        brew.write_text(f"""#!/bin/sh
+echo "$1" >>{self.log}
+case $1 in
+  update) touch {self.root}/refreshed; exit 1 ;;
+  bundle) test -e {self.root}/refreshed ;;
+esac
+""")
+        brew.chmod(0o755)
+        self.chezmoi("apply", "--parent-dirs", str(self.home / ".Brewfile"), str(self.home / ".Brewfile.sh"))
+        self.assertEqual(self.log.read_text().split(), ["bundle", "update", "bundle"])
+
 
 if __name__ == "__main__":
     unittest.main()

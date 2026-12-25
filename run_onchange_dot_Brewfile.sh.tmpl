@@ -2,5 +2,10 @@
 # Brewfile hash: {{ includeTemplate "tools/Brewfile" . | sha256sum }}
 set -e
 # On a fresh install, tapping charmbracelet/tap and wyrd-company/tools fails with "Invalid formula (golden_gate)".
-# Formulas that need them tap them later in the run, but `brew bundle` still exits 1. A real failure fails twice.
-brew bundle --file "$HOME/.Brewfile" || brew bundle --file "$HOME/.Brewfile"
+# Formulas that need them tap them later in the run, but `brew bundle` still exits 1. A formula published after the
+# last `brew update` is not found either, so the second try follows an update, which can exit non-zero and still
+# refresh the tap. A real failure fails twice.
+brew bundle --file "$HOME/.Brewfile" || {
+  brew update --quiet || true
+  brew bundle --file "$HOME/.Brewfile"
+}
