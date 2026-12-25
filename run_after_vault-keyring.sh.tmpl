@@ -2,6 +2,8 @@
 # Makes vault-keyring the workspace's keyring, and names the operators' GitHub accounts to gh. See docs/keyring.md.
 # It runs on every apply, so a policy granted later takes effect at the next one. It never fails an apply.
 {{ if stat "/etc/workspace/config.yml" -}}
+# The automatic update runs without the variables of a login, so it does not have the bus's address.
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/dbus-session/bus}"
 hosts="${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml"
 
 # An empty store that the policy grants has no value to list. One that it does not grant is refused.

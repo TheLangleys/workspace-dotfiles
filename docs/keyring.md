@@ -52,6 +52,7 @@ gh auth status
 
 `gh auth status` says `(keyring)` after the account when the login is in OpenBao. Every other workspace with your operator policy has it too, from its next `chezmoi apply`. After that, renewing the login or signing out needs no apply.
 
+- Choose SSH as the protocol. For HTTPS, `gh` offers to add itself to `~/.gitconfig`. chezmoi manages that file, and the automatic update then stops, because it cannot ask whether to overwrite the change.
 - Take the kind of login that `gh` offers by default. One made with `--no-expiring`, or by a `gh` older than 2.108.0, stays in its workspace.
 - A login made before the workspace had your operator policy also stays there. Sign in again after the apply.
 

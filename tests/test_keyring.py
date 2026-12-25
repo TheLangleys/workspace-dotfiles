@@ -23,6 +23,7 @@ exit 2
 """
 FAKE_KEYRING = """#!/bin/sh
 echo "$*" >>"$KEYRING_LOG"
+echo "$DBUS_SESSION_BUS_ADDRESS" >"$KEYRING_LOG.bus"
 exit "${KEYRING_EXIT:-0}"
 """
 
@@ -89,6 +90,15 @@ class KeyringTests(unittest.TestCase):
         self.assertIn("403", result.stderr)
         self.assertFalse(self.log.exists())
         self.assertFalse(self.hosts.exists())
+
+    def test_the_workspace_s_bus_is_used_where_the_environment_names_none(self):
+        """The automatic update gives an apply only the variables that its workflow lists."""
+        bus = self.log.with_name("keyring.log.bus")
+        self.env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        self.apply("machines/sample")
+        self.assertEqual(bus.read_text(), "unix:path=/run/dbus-session/bus\n")
+        self.apply("machines/sample", DBUS_SESSION_BUS_ADDRESS="unix:path=/other")
+        self.assertEqual(bus.read_text(), "unix:path=/other\n")
 
     def test_an_operator_who_is_not_signed_in_is_not_made_the_active_account(self):
         """gh cannot switch away from an active account without a login."""
