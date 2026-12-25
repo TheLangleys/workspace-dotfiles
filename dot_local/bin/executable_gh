@@ -24,15 +24,37 @@ done
 # Explicit per-command opt-out: use gh's stored account for the target host.
 # Clear inherited tokens so even an App token from the caller cannot override it.
 # Consume only a leading flag, leaving command arguments and their values alone.
+# Operators share the workspace, so a T3 thread uses the account of the operator it works for and never the active one.
+# `gh auth` reads the other stored accounts even then, so it gets an empty config directory and no keyring. gh itself
+# refuses to change a stored login while GH_TOKEN is set.
 if [ "${1:-}" = --as-user ]; then
   shift
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+  if [ -n "${T3CODE_THREAD_ID:-}" ]; then
+    handle=$(git operator show) || exit 1
+    # shellcheck source=/dev/null
+    . "$HOME/.config/git/operators/$handle"
+    # gh renews an expired login here. The notice that a login expires would come with every call.
+    GH_TOKEN=$("$real_gh" auth token --hostname github.com --user "$OP_GITHUB_LOGIN" 2> >(grep -v 'This token will expire' >&2)) || {
+      echo "gh-shim: $handle signs in with \`gh auth login\` in a terminal. See docs/keyring.md in workspace-dotfiles." >&2
+      exit 1
+    }
+    export GH_TOKEN
+    if [ "${1:-}" = auth ]; then
+      GH_CONFIG_DIR="$(mktemp -d)"
+      export GH_CONFIG_DIR
+      trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
+      rc=0
+      DBUS_SESSION_BUS_ADDRESS=unix:path=/dev/null "$real_gh" "$@" || rc=$?
+      exit "$rc"
+    fi
+  fi
   exec "$real_gh" "$@"
 fi
 
 # Nothing to authenticate, or the extension itself: pass straight through.
 case "${1:-}" in
-  "" | vault-agent-app-token) exec "$real_gh" "$@" ;;
+  "" | --version | vault-agent-app-token) exec "$real_gh" "$@" ;;
 esac
 
 # Only intercept calls that request an App identity. Keep the harness marker

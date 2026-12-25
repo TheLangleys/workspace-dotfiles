@@ -14,6 +14,8 @@ Deck, the Discord conversation CLI, is configured from `.chezmoidata/deck.yml`. 
 
 The `seek` CLI sends searches to the Seek server in `.chezmoidata/seek.yml`, with a client token read from OpenBao through the Wyrwood socket. See `docs/seek.md`.
 
+vault-keyring is the workspace's keyring: `gh` and other programs keep their logins in OpenBao through it, and an operator signs in to `gh` once for all the workspaces they work in. See `docs/keyring.md`.
+
 Postplan reads its API key from `~/.postplan/credentials.json`. On every apply, `run_after_postplan-credentials.sh` reads that key from OpenBao at `kv/workspace/postplan`, field `api_key`, and writes the file. See `docs/postplan.md`.
 
 `ledger` records the resources a thread or task acquires and how to clean them up, in Skate databases; the boat wrapper records sandboxes itself. See `docs/ledger.md`.

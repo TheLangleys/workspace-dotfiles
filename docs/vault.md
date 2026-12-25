@@ -153,6 +153,10 @@ Credentials are never written to `~/.pushover/config`, and the old `--config` fl
 
 The AWS CLI profiles read the Cloudflare account ID at `kv/workspace/r2/account` (when chezmoi applies) and each bucket's S3 key at `kv/workspace/r2/buckets/<bucket>` (on every call). Every workspace binding needs `read` on `kv/data/workspace/r2/account`; bucket keys are granted per binding. See [aws-cli.md](aws-cli.md) for the Cloudflare, OpenBao and Wyrwood steps.
 
+## Keyring
+
+vault-keyring keeps the logins that programs save in the workspace's keyring at `kv/keyrings/machines/<workspace>`, and each operator's shared `gh` login at `kv/keyrings/people/<handle>`. See [keyring.md](keyring.md) for the policies.
+
 ## Boat
 
 The `boat` wrapper reads the Boat API key at `kv/workspace/boat`, field `api_key`, on every call. See [boat.md](boat.md) for creating the key, storing it, and the policy grant.

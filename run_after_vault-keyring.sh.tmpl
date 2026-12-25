@@ -1,0 +1,31 @@
+#!/bin/bash
+# Makes vault-keyring the workspace's keyring, and names the operators' GitHub accounts to gh. See docs/keyring.md.
+# It runs on every apply, so a policy granted later takes effect at the next one. It never fails an apply.
+{{ if stat "/etc/workspace/config.yml" -}}
+hosts="${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml"
+
+# An empty store that the policy grants has no value to list. One that it does not grant is refused.
+granted() {
+  answer=$(bao kv list -mount=kv "keyrings/$1" 2>&1) || [[ $answer == *"No value found"* ]]
+}
+
+# gh looks for a login only for the accounts it knows. This writes a name and no login. gh cannot switch away from an
+# active account that is not signed in, so an operator is named once their shared store holds something.
+name_account() {
+  export login=$1
+  mkdir -p "$(dirname "$hosts")"
+  [ -e "$hosts" ] || (umask 077 && echo '{}' >"$hosts")
+  yq -e '.["github.com"].users | has(strenv(login))' "$hosts" >/dev/null 2>&1 && return
+  yq -i '.["github.com"].users[strenv(login)] = null | .["github.com"].user |= (. // strenv(login)) | .. style=""' "$hosts"
+}
+
+if ! granted {{ printf "machines/%v" (include "/etc/workspace/config.yml" | fromYaml).workspace | shellQuote }}; then
+  printf 'vault-keyring: not set up, because OpenBao does not give this workspace its store. See docs/keyring.md.\n%s\n' "$answer" >&2
+  exit 0
+fi
+vault-keyring register || exit 0
+{{ range .operators -}}
+if bao kv list -mount=kv {{ printf "keyrings/people/%s" .handle | shellQuote }} >/dev/null 2>&1; then name_account {{ get . "github_login" | default .handle | shellQuote }}; fi
+{{ end -}}
+{{ end -}}
+exit 0

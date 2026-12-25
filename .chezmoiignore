@@ -11,6 +11,9 @@ README.md
 # Seek: no config until a server is named
 {{ if not .seek.url }}.config/seek{{ end }}
 
+# vault-keyring: no config until workspace-ansible has named the workspace
+{{ if not (stat "/etc/workspace/config.yml") }}.config/vault-keyring{{ end }}
+
 # The token extension's config becomes a link to the GitHub App map once workspace-ansible has rendered it
 # (docs/vault.md). Until then the file already there, if any, is left alone, so a dotfiles update that runs
 # before ansible-sync keeps the config that works.

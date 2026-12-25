@@ -3,7 +3,7 @@
 set -e
 
 too_old() {
-  installed=$("$binary" --version)
+  installed=$("$binary" --version | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1)
   [ "$(printf '%s\n%s\n' "$minimum" "$installed" | sort -V | head -n1)" != "$minimum" ]
 }
 

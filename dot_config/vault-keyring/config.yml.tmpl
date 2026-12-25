@@ -1,0 +1,19 @@
+# Managed by chezmoi (workspace-dotfiles, dot_config/vault-keyring/config.yml.tmpl). See docs/keyring.md.
+vault:
+  # The Wyrwood socket adds the binding's login and namespace.
+  address: unix:///run/wyrwood/vault.sock
+  auth:
+    mode: none
+private:
+  mount: kv
+  path: {{ printf "keyrings/machines/%v" (include "/etc/workspace/config.yml" | fromYaml).workspace | quote }}
+# Every workspace lists every operator. OpenBao decides whose login it can use.
+shared:
+{{- range .operators }}
+  - name: {{ .handle | quote }}
+    mount: kv
+    path: {{ printf "keyrings/people/%s" .handle | quote }}
+    match:
+      - service: "gh:_refreshable:*"
+        username: {{ get . "github_login" | default .handle | quote }}
+{{- end }}

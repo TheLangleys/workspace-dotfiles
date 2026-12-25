@@ -218,6 +218,11 @@ class SeekUpgradeTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls, "")
 
+    def test_finds_the_version_in_a_sentence_as_gh_prints_it(self):
+        result, calls = self.run_script("seek version 0.3.1 (2026-12-16)\nhttps://example.com/v9.9.9\n", available="seek version 0.4.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, "brew upgrade wyrd-company/tools/seek-cli\n")
+
     def test_does_nothing_without_seek(self):
         result, calls = self.run_script(None)
         self.assertEqual(result.returncode, 0, result.stderr)

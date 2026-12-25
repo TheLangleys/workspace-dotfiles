@@ -12,6 +12,7 @@ printf '%s\n' {{ .github_pubkey | quote }} > "$HOME/.ssh/github_{{ .handle }}.pu
 chmod 0600 "$HOME/.ssh/github_{{ .handle }}.pub"
 cat > "$HOME/.config/git/operators/{{ .handle }}" <<'OPERATOR'
 OP_NAME={{ .name | quote }}
+OP_GITHUB_LOGIN={{ get . "github_login" | default .handle | quote }}
 OP_PUBKEY="$HOME/.ssh/github_{{ .handle }}.pub"
 {{- range $owner, $email := (vault (printf "kv/workspace/operators/%s" .handle)).data.data }}
 OP_EMAIL_{{ $owner | upper | replace "-" "_" }}={{ $email | quote }}

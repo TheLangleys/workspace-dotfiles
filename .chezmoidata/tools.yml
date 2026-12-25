@@ -58,6 +58,7 @@ tools:
     install:
       brew:
         formula: gh
+        minimum_version: 2.108.0
 
   - name: gifsicle
     description: create, edit, and get information about GIF images and animations.
@@ -214,6 +215,12 @@ tools:
     install:
       brew:
         formula: uv
+
+  - name: vault-keyring
+    description: the keyring of the workspace's session bus, which keeps the logins of gh and other programs in OpenBao
+    install:
+      brew:
+        formula: wyrd-company/tools/vault-keyring
 
   - name: vhs
     description: write terminal GIFs as code for integration testing and demoing your CLI tools.
