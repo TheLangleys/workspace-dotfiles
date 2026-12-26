@@ -142,6 +142,16 @@
     }
   },
   "defaultModelSelection": {
+    "instanceId": "antigravity",
+    "model": "gemini-4-neon",
+    "options": [
+      {
+        "id": "thought_level",
+        "value": "high"
+      }
+    ]
+  },
+  "fallbackModelSelection": {
     "instanceId": "codex",
     "model": "gpt-6.2-sol",
     "options": [
@@ -152,16 +162,6 @@
       {
         "id": "serviceTier",
         "value": "default"
-      }
-    ]
-  },
-  "fallbackModelSelection": {
-    "instanceId": "antigravity",
-    "model": "gemini-4-neon",
-    "options": [
-      {
-        "id": "thought_level",
-        "value": "medium"
       }
     ]
   },

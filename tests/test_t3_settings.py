@@ -119,18 +119,18 @@ PROVIDER_MODEL_PREFERENCES = {
     }
 }
 DEFAULT_MODEL_SELECTION = {
+    "instanceId": "antigravity",
+    "model": "gemini-4-neon",
+    "options": [
+        {"id": "thought_level", "value": "high"},
+    ],
+}
+FALLBACK_MODEL_SELECTION = {
     "instanceId": "codex",
     "model": "gpt-6.2-sol",
     "options": [
         {"id": "reasoningEffort", "value": "medium"},
         {"id": "serviceTier", "value": "default"},
-    ],
-}
-FALLBACK_MODEL_SELECTION = {
-    "instanceId": "antigravity",
-    "model": "gemini-4-neon",
-    "options": [
-        {"id": "thought_level", "value": "medium"},
     ],
 }
 SNOOZE_PRESETS = [
@@ -249,6 +249,32 @@ class SettingsTemplateTests(unittest.TestCase):
         self.assertEqual(data["providerModelPreferences"], PROVIDER_MODEL_PREFERENCES)
         self.assertNotIn("grok", data["providerModelPreferences"])
         self.assertEqual(data["theme"], "system")
+
+    def test_model_selections_are_replaced(self):
+        existing = {
+            "defaultModelSelection": {
+                "instanceId": "codex",
+                "model": "gpt-6.2-sol",
+                "options": [
+                    {"id": "reasoningEffort", "value": "medium"},
+                    {"id": "serviceTier", "value": "default"},
+                ],
+            },
+            "fallbackModelSelection": {
+                "instanceId": "antigravity",
+                "model": "gemini-4-neon",
+                "options": [
+                    {"id": "thought_level", "value": "medium"},
+                ],
+            },
+            "theme": "system",
+        }
+        rendered = self.render(json.dumps(existing))
+        data = json.loads(rendered)
+        self.assertEqual(data["defaultModelSelection"], DEFAULT_MODEL_SELECTION)
+        self.assertEqual(data["fallbackModelSelection"], FALLBACK_MODEL_SELECTION)
+        self.assertEqual(data["theme"], "system")
+        self.assertEqual(self.render(rendered), rendered)
 
     def test_sidebar_auto_settle_after_days_handles_missing_and_non_null(self):
         for initial in ({}, {"sidebarAutoSettleAfterDays": 7}):
